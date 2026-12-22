@@ -175,6 +175,8 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
 
     if (place === 'ram') {
       engine.focusLandmark('ram_mandir');
+    } else if (place === 'ram_darshan') {
+      engine.viewRamDarshan();
     } else if (place === 'ram_walk') {
       engine.enterLandmark('ram_mandir');
     } else if (place === 'jama') {
@@ -404,7 +406,8 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
         <div className="popover" role="menu">
           <div className="popover-title">Landmarks &amp; Destinations</div>
           <button className="popover-item" onClick={() => handlePlaceJump('ram')}>🛕 Shri Ram Mandir (Ayodhya)</button>
-          <button className="popover-item" onClick={() => handlePlaceJump('ram_walk')}>🚶 Walk Inside Ram Mandir</button>
+          <button className="popover-item" onClick={() => handlePlaceJump('ram_darshan')}>🙏 Ram Lalla Darshan (Inside)</button>
+          <button className="popover-item" onClick={() => handlePlaceJump('ram_walk')}>🚶 Walk from Front Gate</button>
           <button className="popover-item" onClick={() => handlePlaceJump('jama')}>🕌 Jama Masjid (Delhi)</button>
           <button className="popover-item" onClick={() => handlePlaceJump('jama_walk')}>🚶 Explore Jama Masjid</button>
           <button className="popover-item" onClick={() => handlePlaceJump('center')}>🏛️ Central Plaza</button>

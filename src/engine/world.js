@@ -886,9 +886,22 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       plazaMonument.rotation.y += dt * 0.75;
       plazaMonument.position.y = 7.6 + Math.sin(elapsed * 2.1) * 0.35;
     }
-    // Gently swing golden temple bells inside Shri Ram Mandir
+    // Gently swing golden temple bells, wave saffron flags & flicker sanctum diya flames!
     for (let bi = 0; bi < ramMandir.bells.length; bi++) {
       ramMandir.bells[bi].rotation.z = Math.sin(elapsed * 2.1 + bi * 1.1) * 0.14;
+    }
+    if (ramMandir.flags) {
+      for (let fi = 0; fi < ramMandir.flags.length; fi++) {
+        ramMandir.flags[fi].cloth.rotation.y = Math.sin(elapsed * 3.4 + fi * 0.9) * 0.22;
+      }
+    }
+    if (ramMandir.flames) {
+      for (let li = 0; li < ramMandir.flames.length; li++) {
+        const fl = ramMandir.flames[li];
+        const flicker = 0.88 + Math.sin(elapsed * 12 + fl.phase) * 0.18;
+        fl.mesh.scale.y = (fl.mesh.scale.x * 2.6) * flicker;
+        fl.mesh.position.y = fl.baseY + (flicker - 1) * 0.08;
+      }
     }
 
     // Update instanced clouds (2 buffer uploads, zero scene graph traversal!)

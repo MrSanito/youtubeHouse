@@ -375,6 +375,18 @@ export class CityEngine {
     this.setMode('explore');
   }
 
+  viewRamDarshan() {
+    const lm = this.world.landmarks.find((x) => x.id === 'ram_mandir');
+    if (!lm || !lm.darshanSpot) return;
+    this.inCar = false;
+    this.carSpeed = 0;
+    this.playerPos.set(lm.darshanSpot.x, lm.darshanSpot.y, lm.darshanSpot.z);
+    this.playerYaw = lm.darshanSpot.yaw; // Facing straight at Ram Lalla Murti!
+    this.camYawOffset = 0;
+    this.camPitch = 0.08;
+    this.setMode('explore');
+  }
+
   focusPlot(plotId) {
     const plot = this.layout.plotMap.get(plotId);
     if (!plot) return;
