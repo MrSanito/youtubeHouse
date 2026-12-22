@@ -15,8 +15,8 @@ export const CITY = {
   PLOT_W: 14,
   PLOT_D: 16,
   RIVER_ROW: 10, // Exact middle row -> river divides north & south halves evenly!
-  RIVER_HALF_W: 16.2, // Bold 32.4-unit wide scenic river right down the middle!
-  WORLD_SIZE: 18000, // Vast ground stretching seamlessly till eternity into horizon fog
+  RIVER_HALF_W: 11.8, // Sleek 23.6-unit scenic curvy river right down the middle!
+  WORLD_SIZE: 22000, // Vast ground stretching seamlessly till eternity into horizon fog
 };
 
 const BLOCK_W = CITY.PLOT_COLS * CITY.PLOT_W + CITY.SIDEWALK_W * 2; // 61.2
@@ -73,13 +73,16 @@ export function getCityLayout() {
   const getRiverCenterZ = (x) => {
     const halfCityX = xAxis.total / 2;
     if (Math.abs(x) <= halfCityX) {
-      // Subtle graceful wave strictly inside block row 7 so roadsZ never flood
-      return riverCenterBase + Math.sin(x * 0.008) * 3.8;
+      // ~3 graceful S-curves right through row 10 while staying cleanly inside ±18.6 block margins!
+      return riverCenterBase + Math.sin(x * 0.0115) * 5.2 + Math.sin(x * 0.023 + 0.65) * 1.2;
     }
     const edgeSign = x > 0 ? 1 : -1;
     const dist = Math.abs(x) - halfCityX;
-    const edgeVal = riverCenterBase + Math.sin(edgeSign * halfCityX * 0.008) * 3.8;
-    return edgeVal + Math.sin(dist * 0.0065) * 48 + edgeSign * dist * 0.16;
+    const ex = edgeSign * halfCityX;
+    const edgeVal = riverCenterBase + Math.sin(ex * 0.0115) * 5.2 + Math.sin(ex * 0.023 + 0.65) * 1.2;
+    const blend = Math.min(1, dist / 240);
+    const smooth = blend * blend * (3 - 2 * blend); // Smooth zero-kink transition outside city!
+    return edgeVal + smooth * (Math.sin(dist * 0.0042) * 195 + Math.sin(dist * 0.0096) * 56) + edgeSign * dist * 0.04;
   };
 
   const blocks = [];

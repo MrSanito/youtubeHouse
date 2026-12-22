@@ -239,13 +239,23 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     sunGroup.position.copy(cameraPos).addScaledVector(sunDirScratch, 2900);
   }
 
-  // 2. Wide bold middle river extending ±8,500 units till eternity
-  const riverSegments = isLowEnd ? 84 : 136;
-  const rxMin = -8500;
-  const rxMax = 8500;
+  // 2. Elongated curvy middle river extending ±11,000 units till eternity
+  // Adaptive sampling: fine velvety curves inside the city, long sweeping meanders outside!
+  const rxMin = -11000;
+  const rxMax = 11000;
   const riverPts = [];
-  for (let i = 0; i <= riverSegments; i++) {
-    const x = rxMin + (i / riverSegments) * (rxMax - rxMin);
+  const farSteps = isLowEnd ? 40 : 56;
+  const citySteps = isLowEnd ? 96 : 152;
+  for (let i = 0; i < farSteps; i++) {
+    const x = rxMin + (i / farSteps) * (-1200 - rxMin);
+    riverPts.push(new THREE.Vector3(x, 0, layout.getRiverCenterZ(x)));
+  }
+  for (let i = 0; i <= citySteps; i++) {
+    const x = -1200 + (i / citySteps) * 2400;
+    riverPts.push(new THREE.Vector3(x, 0, layout.getRiverCenterZ(x)));
+  }
+  for (let i = 1; i <= farSteps; i++) {
+    const x = 1200 + (i / farSteps) * (rxMax - 1200);
     riverPts.push(new THREE.Vector3(x, 0, layout.getRiverCenterZ(x)));
   }
 
@@ -284,15 +294,25 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   riverMesh.receiveShadow = true;
   worldGroup.add(riverMesh);
 
-  // Instanced embankment quay walls
+  // Instanced curved embankment quay walls following S-curves smoothly!
   const quayMats = [];
-  for (const b of layout.blocks) {
-    if (b.type !== 'river') continue;
-    const rcz = layout.getRiverCenterZ(b.cx);
+  const quaySegLen = isLowEnd ? 18 : 13;
+  for (let x = layout.minX; x < layout.maxX; x += quaySegLen) {
+    const x2 = Math.min(layout.maxX, x + quaySegLen);
+    const xm = (x + x2) / 2;
+    const z1 = layout.getRiverCenterZ(x);
+    const z2 = layout.getRiverCenterZ(x2);
+    const zm = (z1 + z2) / 2;
+    const dx = x2 - x;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dz) + 0.9;
+    const angle = -Math.atan2(dz, dx);
     for (const side of [-1, 1]) {
-      dummy.position.set(b.cx, 0.29, rcz + side * (CITY.RIVER_HALF_W + 1.0));
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(b.w + 0.4, 0.58, 1.6);
+      const nx = -dz / Math.hypot(dx, dz);
+      const nz = dx / Math.hypot(dx, dz);
+      dummy.position.set(xm + nx * side * (CITY.RIVER_HALF_W + 1.0), 0.29, zm + nz * side * (CITY.RIVER_HALF_W + 1.0));
+      dummy.rotation.set(0, angle, 0);
+      dummy.scale.set(len, 0.58, 1.55);
       dummy.updateMatrix();
       quayMats.push(dummy.matrix.clone());
     }
@@ -311,11 +331,11 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   rippleInst.frustumCulled = false;
   for (let i = 0; i < rippleCount; i++) {
     ripples.push({
-      x: -2400 + rand() * 4800,
-      zOff: (rand() - 0.5) * (CITY.RIVER_HALF_W * 1.48),
+      x: -3600 + rand() * 7200,
+      zOff: (rand() - 0.5) * (CITY.RIVER_HALF_W * 1.44),
       speed: 7 + rand() * 6,
-      sx: 12 + rand() * 18,
-      sz: 0.9 + rand() * 0.65,
+      sx: 9 + rand() * 11,
+      sz: 0.78 + rand() * 0.55,
     });
   }
   worldGroup.add(rippleInst);
@@ -506,7 +526,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
 
   addWallSegment(0, bzMin, bxMax - bxMin, 1.25);
   addWallSegment(0, bzMax, bxMax - bxMin, 1.25);
-  const riverGapHalf = CITY.RIVER_HALF_W + 4.8;
+  const riverGapHalf = CITY.RIVER_HALF_W + 10.5;
   const northEdgeLen = -riverGapHalf - bzMin;
   const southEdgeLen = bzMax - riverGapHalf;
   if (northEdgeLen > 2) {
@@ -759,24 +779,26 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const grOff = 1.65;
   addGuardrailRun(layout.minX - grOff, layout.minZ - grOff, layout.maxX + grOff, layout.minZ - grOff);
   addGuardrailRun(layout.minX - grOff, layout.maxZ + grOff, layout.maxX + grOff, layout.maxZ + grOff);
-  const grRiverGap = CITY.RIVER_HALF_W + 4.8;
+  const grRiverGap = CITY.RIVER_HALF_W + 10.5;
   addGuardrailRun(layout.minX - grOff, layout.minZ - grOff, layout.minX - grOff, -grRiverGap);
   addGuardrailRun(layout.minX - grOff, grRiverGap, layout.minX - grOff, layout.maxZ + grOff);
   addGuardrailRun(layout.maxX + grOff, layout.minZ - grOff, layout.maxX + grOff, -grRiverGap);
   addGuardrailRun(layout.maxX + grOff, grRiverGap, layout.maxX + grOff, layout.maxZ + grOff);
 
-  // Riverfront bank reflectors right along quay embankment coping!
-  for (const b of layout.blocks) {
-    if (b.type !== 'river') continue;
-    const rcz = layout.getRiverCenterZ(b.cx);
+  // Riverfront bank reflectors curving gracefully along both quay embankments!
+  for (let x = layout.minX + 8; x <= layout.maxX - 8; x += 22) {
+    const z1 = layout.getRiverCenterZ(x - 2);
+    const z2 = layout.getRiverCenterZ(x + 2);
+    const zm = layout.getRiverCenterZ(x);
+    const len = Math.hypot(4, z2 - z1) || 1;
+    const nx = -(z2 - z1) / len;
+    const nz = 4 / len;
     for (const side of [-1, 1]) {
-      for (let off = -b.w / 2 + 6; off <= b.w / 2 - 6; off += 16) {
-        dummy.position.set(b.cx + off, 0.85, rcz + side * (CITY.RIVER_HALF_W + 1.0));
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0.22, 0.62, 0.22);
-        dummy.updateMatrix();
-        bollardMats.push(dummy.matrix.clone());
-      }
+      dummy.position.set(x + nx * side * (CITY.RIVER_HALF_W + 1.0), 0.85, zm + nz * side * (CITY.RIVER_HALF_W + 1.0));
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(0.22, 0.62, 0.22);
+      dummy.updateMatrix();
+      bollardMats.push(dummy.matrix.clone());
     }
   }
 
@@ -1269,19 +1291,23 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       cloudUnderInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Update instanced river ripples at ~30 Hz
+    // Update instanced river ripples at ~30 Hz (rotated tangent to the curvy river!)
     for (let i = 0; i < ripples.length; i++) {
       const rp = ripples[i];
       rp.x += rp.speed * dt;
-      if (rp.x > 2400) rp.x = -2400;
+      if (rp.x > 3600) rp.x = -3600;
     }
     if (lastRippleTick < 0 || elapsed - lastRippleTick >= 0.033) {
       lastRippleTick = elapsed;
       for (let i = 0; i < ripples.length; i++) {
         const rp = ripples[i];
-        vPos.set(rp.x, 0.06, layout.getRiverCenterZ(rp.x) + rp.zOff);
+        const rz = layout.getRiverCenterZ(rp.x);
+        const dz = layout.getRiverCenterZ(rp.x + 2) - rz;
+        euler.set(0, -Math.atan2(dz, 2), 0);
+        qTemp.setFromEuler(euler);
+        vPos.set(rp.x, 0.06, rz + rp.zOff);
         vScale.set(rp.sx, 0.04, rp.sz);
-        mTemp.compose(vPos, idQ, vScale);
+        mTemp.compose(vPos, qTemp, vScale);
         rippleInst.setMatrixAt(i, mTemp);
       }
       rippleInst.instanceMatrix.needsUpdate = true;
