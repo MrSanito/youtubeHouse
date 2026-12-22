@@ -48,6 +48,7 @@ export class CityEngine {
     this.mode = 'aerial'; // 'aerial' | 'explore' | 'heli'
     this.carColorIdx = 0;
     this.inCar = true;
+    this.carCamMode = 'chase'; // 'chase' | 'cockpit'
 
     this.flyAnim = null;
 
@@ -56,18 +57,25 @@ export class CityEngine {
     this.playerPos = new THREE.Vector3(0, 0.2, southRoadZ);
     this.playerYaw = Math.PI;
     this.playerVelY = 0;
+    this.playerVelX = 0;
+    this.playerVelZ = 0;
     this.playerSpeed = 0;
+    this.exploreCamYaw = Math.PI; // Decoupled steady camera yaw (zero E-W wobble!)
     this.carPos = new THREE.Vector3(0, 0.14, southRoadZ);
     this.carYaw = Math.PI / 2;
     this.carSpeed = 0;
+    this.carSteerSmooth = 0;
+    this.carPrevSpeed = 0;
+    this.carRollSmooth = 0;
+    this.carPitchSmooth = 0;
     this.heliPos = new THREE.Vector3(0, 62, 110);
     this.heliYaw = Math.PI;
     this.heliSpeed = 0;
     this.boostTimer = 0;
 
     this.camYawOffset = 0;
-    this.camPitch = 0.24;
-    this.camZoomDist = 14.8;
+    this.camPitch = 0.26;
+    this.camZoomDist = 13.4;
     this.camVelYaw = 0;
     this.camVelPitch = 0;
     this.camSensitivity = 1.0;
@@ -92,11 +100,15 @@ export class CityEngine {
       cameraRelative: false,
     };
 
-    // Scratch vectors for drone gliding
+    // Scratch vectors & damped velocity for silky drone gliding (N/S/E/W + diagonal!)
     this.droneForward = new THREE.Vector3();
     this.droneRight = new THREE.Vector3();
     this.droneMove = new THREE.Vector3();
+    this.droneVel = new THREE.Vector3();
     this.upVec = new THREE.Vector3(0, 1, 0);
+    this.cockpitEye = new THREE.Vector3();
+    this.cockpitLook = new THREE.Vector3();
+    this.tempTarget = new THREE.Vector3();
 
     // Detect low-end / mobile hardware to tune pixels, shadows, antialias & entity counts
     const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
@@ -128,12 +140,12 @@ export class CityEngine {
     // Scene & distant atmospheric fog (smooth blend into endless green horizon!)
     this.scene = new THREE.Scene();
     this.scene.background = DAY_SKY.clone();
-    this.scene.fog = new THREE.Fog(DAY_FOG.clone(), 1050, 5200);
+    this.scene.fog = new THREE.Fog(DAY_FOG.clone(), 1450, 6800);
 
-    // Camera — high wide drone view showing central bold river dividing north & south halves!
+    // Camera — high wide drone view showing bigger 21x21 city, central river & sky sun ahead!
     const aspect = (container.clientWidth || 1) / (container.clientHeight || 1);
-    this.camera = new THREE.PerspectiveCamera(50, aspect, 1.5, 9500);
-    this.camera.position.set(145, 255, 425);
+    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.35, 13000);
+    this.camera.position.set(175, 315, 535);
 
     // Aerial Drone OrbitControls — PAN & ZOOM ONLY (no orbit/rotate)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -145,7 +157,7 @@ export class CityEngine {
     this.controls.panSpeed = 1.3;
     this.controls.zoomSpeed = 1.18;
     this.controls.minDistance = 16;
-    this.controls.maxDistance = 1450;
+    this.controls.maxDistance = 1950;
     this.controls.target.set(0, 0, 0);
     this.controls.mouseButtons = {
       LEFT: THREE.MOUSE.PAN,
@@ -158,12 +170,12 @@ export class CityEngine {
     };
     this.renderer.domElement.style.cursor = 'grab';
 
-    // Lighting with shadow camera centered dynamically on view target
-    this.hemiLight = new THREE.HemisphereLight(0xe5f5ff, 0x6ea851, 0.9);
+    // Lighting with shadow camera centered dynamically on view target & sky sun visible ahead!
+    this.hemiLight = new THREE.HemisphereLight(0xe5f5ff, 0x6ea851, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunOffset = new THREE.Vector3(260, 390, 220);
-    this.sunLight = new THREE.DirectionalLight(0xfff6e0, 1.34);
+    this.sunOffset = new THREE.Vector3(420, 340, -520);
+    this.sunLight = new THREE.DirectionalLight(0xfff4d6, 1.42);
     this.sunLight.position.copy(this.sunOffset);
     this.sunLight.castShadow = true;
     const shadowSize = this.isLowEnd ? 1024 : 1536;
@@ -362,7 +374,7 @@ export class CityEngine {
   focusOverview() {
     if (this.mode !== 'aerial') this.setMode('aerial');
     this.startFlyTo(
-      new THREE.Vector3(145, 255, 425),
+      new THREE.Vector3(175, 315, 535),
       new THREE.Vector3(0, 0, 0),
       0.9
     );
@@ -389,6 +401,7 @@ export class CityEngine {
     this.carSpeed = 0;
     this.playerPos.set(b.cx, 0.25, b.zMax + 6);
     this.playerYaw = Math.PI; // Facing -Z straight into the gate!
+    this.exploreCamYaw = Math.PI;
     this.carPos.set(b.cx + 16, 0.14, b.zMax + 10);
     this.carYaw = Math.PI / 2;
     this.camYawOffset = 0;
@@ -402,6 +415,7 @@ export class CityEngine {
     this.carSpeed = 0;
     this.playerPos.set(lm.darshanSpot.x, lm.darshanSpot.y, lm.darshanSpot.z);
     this.playerYaw = lm.darshanSpot.yaw; // Facing straight at Ram Lalla Murti!
+    this.exploreCamYaw = lm.darshanSpot.yaw;
     this.camYawOffset = 0;
     this.camPitch = 0.08;
     this.setMode('explore');
@@ -424,6 +438,7 @@ export class CityEngine {
     this.carSpeed = 0;
     this.playerPos.copy(this.carPos);
     this.playerYaw = this.carYaw;
+    this.exploreCamYaw = this.carYaw;
     this.inCar = true;
     this.camYawOffset = 0;
     this.setMode('explore');
@@ -447,7 +462,11 @@ export class CityEngine {
     this.camVelPitch = 0;
     this.activePointers.clear();
     this.lastPinchDist = null;
-    this.camZoomDist = nextMode === 'heli' ? 28 : this.inCar ? 15.2 : 11.2;
+    this.camZoomDist = nextMode === 'heli' ? 28 : this.inCar ? 13.4 : 11.2;
+    this.exploreCamYaw = this.playerYaw;
+    this.playerVelX = 0;
+    this.playerVelZ = 0;
+    this.droneVel.set(0, 0, 0);
     soundFX.playMode();
 
     if (nextMode === 'aerial') {
@@ -461,6 +480,7 @@ export class CityEngine {
       this.renderer.domElement.style.cursor = 'grab';
       this.heli.group.visible = false;
       this.car.group.visible = true;
+      this.car.setDriverVisible?.(this.inCar && this.carCamMode !== 'cockpit');
       this.avatar.group.visible = !this.inCar;
       this.car.group.position.copy(this.carPos);
       this.car.group.rotation.y = this.carYaw;
@@ -486,19 +506,44 @@ export class CityEngine {
       const sideZ = -Math.sin(this.carYaw) * 2.8;
       this.playerPos.set(this.carPos.x + sideX, 0.2, this.carPos.z + sideZ);
       this.playerYaw = this.carYaw;
+      this.exploreCamYaw = this.carYaw;
+      this.playerVelX = 0;
+      this.playerVelZ = 0;
       this.carSpeed = 0;
+      this.carSteerSmooth = 0;
+      this.carCamMode = 'chase';
+      this.car.setDriverVisible?.(false);
       this.avatar.group.visible = true;
     } else {
       const dist = Math.hypot(this.playerPos.x - this.carPos.x, this.playerPos.z - this.carPos.z);
       if (dist > 16) this.carPos.set(this.playerPos.x, 0.14, this.playerPos.z);
       this.inCar = true;
+      this.car.setDriverVisible?.(this.carCamMode !== 'cockpit');
       this.avatar.group.visible = false;
     }
     soundFX.playPop();
     if (this.callbacks.onHudUpdate) {
-      this.callbacks.onHudUpdate({ speedKmh: 0, inCar: this.inCar, mode: this.mode });
+      this.callbacks.onHudUpdate({ speedKmh: 0, inCar: this.inCar, carCamMode: this.carCamMode, mode: this.mode });
     }
     return this.inCar;
+  }
+
+  toggleCarCam() {
+    if (this.mode !== 'explore' || !this.inCar) return this.carCamMode;
+    this.carCamMode = this.carCamMode === 'cockpit' ? 'chase' : 'cockpit';
+    this.car.setDriverVisible?.(this.carCamMode !== 'cockpit');
+    this.camYawOffset = 0;
+    this.camPitch = this.carCamMode === 'cockpit' ? 0.04 : 0.26;
+    soundFX.playPop();
+    if (this.callbacks.onHudUpdate) {
+      this.callbacks.onHudUpdate({
+        speedKmh: Math.round(this.playerSpeed * 2.8),
+        inCar: this.inCar,
+        carCamMode: this.carCamMode,
+        mode: this.mode,
+      });
+    }
+    return this.carCamMode;
   }
 
   cycleCarColor() {
@@ -541,11 +586,12 @@ export class CityEngine {
   }
 
   resetCameraBehind() {
+    this.exploreCamYaw = this.playerYaw;
     this.camYawOffset = 0;
-    this.camPitch = this.mode === 'heli' ? 0.26 : 0.22;
+    this.camPitch = this.mode === 'heli' ? 0.26 : this.inCar && this.carCamMode === 'cockpit' ? 0.04 : 0.24;
     this.camVelYaw = 0;
     this.camVelPitch = 0;
-    this.camZoomDist = this.mode === 'heli' ? 28 : this.inCar ? 15.2 : 11.2;
+    this.camZoomDist = this.mode === 'heli' ? 28 : this.inCar ? 13.4 : 11.2;
     soundFX.playPop();
   }
 
@@ -847,6 +893,8 @@ export class CityEngine {
       } else if (this.mode === 'explore') {
         if (k === 'KeyE') {
           this.toggleCar();
+        } else if (k === 'KeyC' && this.inCar) {
+          this.toggleCarCam();
         } else if (k === 'KeyH') {
           soundFX.playHorn();
           this.confetti.burst(this.carPos.x, 3.2, this.carPos.z, 8, 6);
@@ -911,8 +959,9 @@ export class CityEngine {
 
     const turbo = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.4 : 1.0;
     const camHeight = Math.max(25, this.camera.position.y - this.controls.target.y);
-    const glideSpeed = Math.max(60, camHeight * 1.15) * turbo;
+    const glideSpeed = Math.max(68, camHeight * 1.18) * turbo;
 
+    this.droneMove.set(0, 0, 0);
     if (fwd !== 0 || strafe !== 0) {
       this.camera.getWorldDirection(this.droneForward);
       this.droneForward.y = 0;
@@ -922,28 +971,32 @@ export class CityEngine {
         this.droneForward.normalize();
       }
       this.droneRight.crossVectors(this.droneForward, this.upVec).normalize();
-
-      this.droneMove.set(0, 0, 0);
       this.droneMove.addScaledVector(this.droneForward, fwd);
       this.droneMove.addScaledVector(this.droneRight, strafe);
       if (this.droneMove.lengthSq() > 0) {
-        this.droneMove.normalize().multiplyScalar(glideSpeed * dt);
-        this.camera.position.add(this.droneMove);
-        this.controls.target.add(this.droneMove);
+        this.droneMove.normalize().multiplyScalar(glideSpeed);
       }
+    }
+
+    // Silky velocity damping so East/West, North/South & diagonal gliding feel identical!
+    const smooth = Math.min(1, dt * 9.5);
+    this.droneVel.lerp(this.droneMove, smooth);
+    if (this.droneVel.lengthSq() > 0.04) {
+      this.camera.position.addScaledVector(this.droneVel, dt);
+      this.controls.target.addScaledVector(this.droneVel, dt);
     }
 
     if (alt !== 0) {
       const yDelta = alt * glideSpeed * 0.72 * dt;
       const nextDist = this.camera.position.distanceTo(this.controls.target) + yDelta;
-      if (nextDist >= 18 && nextDist <= 1450) {
-        this.camera.position.y = Math.max(14, Math.min(1300, this.camera.position.y + yDelta));
+      if (nextDist >= 18 && nextDist <= 1950) {
+        this.camera.position.y = Math.max(14, Math.min(1650, this.camera.position.y + yDelta));
       }
     }
 
-    // Clamp drone target gracefully across the entire expanded world (never gets lost or stuck)
-    const maxPanX = 1150;
-    const maxPanZ = 880;
+    // Clamp drone target gracefully across the expanded 21x21 world
+    const maxPanX = 1480;
+    const maxPanZ = 1140;
     const clampedX = Math.max(-maxPanX, Math.min(maxPanX, this.controls.target.x));
     const clampedZ = Math.max(-maxPanZ, Math.min(maxPanZ, this.controls.target.z));
     if (clampedX !== this.controls.target.x || clampedZ !== this.controls.target.z) {
@@ -971,6 +1024,8 @@ export class CityEngine {
                  (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
     const keyTurn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
                     (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+    const keyRight = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+                     (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     const boostMult = this.boostTimer > 0 ? 1.75 : 1.0;
 
     if (this.inCar) {
@@ -979,20 +1034,24 @@ export class CityEngine {
         : Math.abs(this.virtualInput.forward) > 0.08
         ? this.virtualInput.forward
         : keyF;
-      const turn = this.virtualInput.steer !== 0
+      const targetTurn = this.virtualInput.steer !== 0
         ? this.virtualInput.steer
         : Math.abs(this.virtualInput.turn) > 0.08
         ? this.virtualInput.turn
         : keyTurn;
+
+      // Smooth steering input ramp (no snapping into East/West turns!)
+      this.carSteerSmooth += (targetTurn - this.carSteerSmooth) * Math.min(1, dt * 9.5);
       const maxFwd = 38 * boostMult;
       const accel = 46 * boostMult;
+      this.carPrevSpeed = this.carSpeed;
       if (f > 0) this.carSpeed = Math.min(maxFwd * Math.max(0.35, f), this.carSpeed + accel * f * dt);
       else if (f < 0) this.carSpeed = Math.max(-16 * Math.abs(f), this.carSpeed + accel * 0.9 * f * dt);
       else this.carSpeed *= Math.pow(0.24, dt);
 
       if (Math.abs(this.carSpeed) > 0.4) {
         const steerSign = this.carSpeed >= 0 ? 1 : -1;
-        this.carYaw += turn * steerSign * 2.15 * Math.min(1, Math.abs(this.carSpeed) / 10) * dt;
+        this.carYaw += this.carSteerSmooth * steerSign * 2.15 * Math.min(1, Math.abs(this.carSpeed) / 10) * dt;
       }
 
       this.carPos.x += Math.sin(this.carYaw) * this.carSpeed * dt;
@@ -1002,66 +1061,94 @@ export class CityEngine {
 
       this.car.group.position.copy(this.carPos);
       this.car.group.rotation.y = this.carYaw;
-      this.car.setSteerAngle?.(turn * 0.42);
+      this.car.setSteerAngle?.(this.carSteerSmooth * 0.42);
+
+      // Realistic suspension body roll on cornering & squat/dive on accel/brake!
+      const accelDelta = (this.carSpeed - this.carPrevSpeed) / Math.max(0.008, dt);
+      const targetRoll = -this.carSteerSmooth * Math.min(1, Math.abs(this.carSpeed) / 28) * 0.055;
+      const targetPitch = Math.max(-0.045, Math.min(0.045, -accelDelta * 0.0009));
+      this.carRollSmooth += (targetRoll - this.carRollSmooth) * Math.min(1, dt * 8);
+      this.carPitchSmooth += (targetPitch - this.carPitchSmooth) * Math.min(1, dt * 8);
+      this.car.setSuspension?.(this.carRollSmooth, this.carPitchSmooth);
+
       for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.4;
 
       this.playerPos.copy(this.carPos);
       this.playerYaw = this.carYaw;
       this.playerSpeed = Math.abs(this.carSpeed);
 
-      const camYaw = this.carYaw + this.camYawOffset;
-      const camDist = this.camZoomDist;
-      const targetPos = new THREE.Vector3(
-        this.carPos.x - Math.sin(camYaw) * camDist,
-        this.carPos.y + 4.4 + Math.sin(this.camPitch) * (camDist * 0.56),
-        this.carPos.z - Math.cos(camYaw) * camDist
-      );
-      this.camera.position.lerp(targetPos, Math.min(1, dt * 7.8));
-      if (this.camShake > 0.01) {
-        this.camera.position.x += (Math.random() - 0.5) * this.camShake;
-        this.camera.position.y += (Math.random() - 0.5) * this.camShake * 0.6;
-        this.camShake *= Math.pow(0.015, dt);
+      if (this.carCamMode === 'cockpit') {
+        // Real inside-the-car Driver's Seat Cockpit View!
+        this.car.setDriverVisible?.(false);
+        this.cockpitEye.set(0.55, 1.92, -0.16);
+        this.cockpitEye.applyAxisAngle(this.upVec, this.carYaw).add(this.carPos);
+        const lookYaw = this.carYaw + this.camYawOffset;
+        this.cockpitLook.set(
+          this.cockpitEye.x + Math.sin(lookYaw) * 14,
+          this.cockpitEye.y - 0.85 - Math.sin(this.camPitch) * 5.2,
+          this.cockpitEye.z + Math.cos(lookYaw) * 14
+        );
+        this.camera.position.copy(this.cockpitEye);
+        this.camera.lookAt(this.cockpitLook);
+      } else {
+        this.car.setDriverVisible?.(true);
+        const camYaw = this.carYaw + this.camYawOffset;
+        const camDist = this.camZoomDist;
+        this.tempTarget.set(
+          this.carPos.x - Math.sin(camYaw) * camDist,
+          this.carPos.y + 4.35 + Math.sin(this.camPitch) * (camDist * 0.54),
+          this.carPos.z - Math.cos(camYaw) * camDist
+        );
+        this.camera.position.lerp(this.tempTarget, Math.min(1, dt * 8.2));
+        if (this.camShake > 0.01) {
+          this.camera.position.x += (Math.random() - 0.5) * this.camShake;
+          this.camera.position.y += (Math.random() - 0.5) * this.camShake * 0.6;
+          this.camShake *= Math.pow(0.015, dt);
+        }
+        this.camera.lookAt(this.carPos.x, this.carPos.y + 1.95, this.carPos.z);
       }
-      this.camera.lookAt(this.carPos.x, this.carPos.y + 2.0, this.carPos.z);
     } else {
       const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.sprint || this.virtualInput.autoSprint ? 1.85 : 1.0;
       const moveSpeed = 12.5 * sprint * boostMult;
-      let moving = false;
 
-      if (this.virtualInput.cameraRelative && (Math.abs(this.virtualInput.forward) > 0.05 || Math.abs(this.virtualInput.strafe) > 0.05)) {
-        // AAA Mobile Camera-Relative movement (GTA / Genshin / Roblox style!)
-        const camYaw = this.playerYaw + this.camYawOffset;
-        const vf = this.virtualInput.forward;
-        const vs = this.virtualInput.strafe || 0;
-        const vx = Math.sin(camYaw) * vf - Math.cos(camYaw) * vs;
-        const vz = Math.cos(camYaw) * vf + Math.sin(camYaw) * vs;
-        const mag = Math.min(1, Math.hypot(vx, vz));
-        if (mag > 0.05) {
-          moving = true;
-          const nx = vx / Math.hypot(vx, vz);
-          const nz = vz / Math.hypot(vx, vz);
-          this.playerPos.x += nx * moveSpeed * mag * dt;
-          this.playerPos.z += nz * moveSpeed * mag * dt;
-          this.playerSpeed = moveSpeed * mag;
+      // Unified silky camera-relative 360° movement for BOTH keyboard AND mobile joystick!
+      // Eliminates East/West tank-turn snapping & camera wobble completely!
+      const useJoy = this.virtualInput.cameraRelative &&
+        (Math.abs(this.virtualInput.forward) > 0.05 || Math.abs(this.virtualInput.strafe) > 0.05);
+      const vf = useJoy ? this.virtualInput.forward : keyF;
+      const vs = useJoy ? (this.virtualInput.strafe || 0) : keyRight;
+      const rawMag = Math.hypot(vf, vs);
+      const mag = Math.min(1, rawMag);
 
-          // Smoothly rotate avatar toward travel direction while compensating camYawOffset
-          // so the camera stays completely steady where the player aimed!
-          const targetYaw = Math.atan2(nx, nz);
-          const diff = Math.atan2(Math.sin(targetYaw - this.playerYaw), Math.cos(targetYaw - this.playerYaw));
-          const deltaYaw = diff * Math.min(1, dt * 11);
-          this.playerYaw += deltaYaw;
-          this.camYawOffset -= deltaYaw;
-        }
-      } else {
-        if (keyTurn !== 0) this.playerYaw += keyTurn * 2.7 * dt;
-        moving = keyF !== 0;
-        if (moving) {
-          this.playerPos.x += Math.sin(this.playerYaw) * keyF * moveSpeed * dt;
-          this.playerPos.z += Math.cos(this.playerYaw) * keyF * moveSpeed * dt;
-          this.playerSpeed = moveSpeed;
-        } else {
-          this.playerSpeed = 0;
-        }
+      const camYaw = this.exploreCamYaw + this.camYawOffset;
+      let targetVX = 0;
+      let targetVZ = 0;
+      if (mag > 0.05) {
+        const nf = vf / rawMag;
+        const ns = vs / rawMag;
+        // Forward = (sin, cos), Right = (-cos, sin) — identical speed N/S/E/W & diagonal!
+        const dirX = Math.sin(camYaw) * nf - Math.cos(camYaw) * ns;
+        const dirZ = Math.cos(camYaw) * nf + Math.sin(camYaw) * ns;
+        targetVX = dirX * moveSpeed * mag;
+        targetVZ = dirZ * moveSpeed * mag;
+      }
+
+      // Smooth velocity acceleration & deceleration for buttery East/West & diagonal gliding
+      const vLerp = Math.min(1, dt * (mag > 0.05 ? 13 : 11));
+      this.playerVelX += (targetVX - this.playerVelX) * vLerp;
+      this.playerVelZ += (targetVZ - this.playerVelZ) * vLerp;
+
+      this.playerPos.x += this.playerVelX * dt;
+      this.playerPos.z += this.playerVelZ * dt;
+      const curSpeed = Math.hypot(this.playerVelX, this.playerVelZ);
+      this.playerSpeed = curSpeed;
+      const moving = curSpeed > 0.35;
+
+      if (moving) {
+        // Turn avatar smoothly toward travel direction — decoupled from steady camera yaw!
+        const targetYaw = Math.atan2(this.playerVelX, this.playerVelZ);
+        const diff = Math.atan2(Math.sin(targetYaw - this.playerYaw), Math.cos(targetYaw - this.playerYaw));
+        this.playerYaw += diff * Math.min(1, dt * 12);
       }
 
       this.resolveCollisions(this.playerPos, 0.85);
@@ -1076,8 +1163,9 @@ export class CityEngine {
       this.avatar.group.position.copy(this.playerPos);
       this.avatar.group.rotation.y = this.playerYaw;
       const swingRate = sprint > 1 ? 13.5 : 9.2;
-      const swing = moving ? Math.sin(this.elapsed * swingRate) * 0.58 : 0;
-      const bounce = moving ? Math.abs(Math.sin(this.elapsed * swingRate)) * 0.08 : Math.sin(this.elapsed * 2.4) * 0.025;
+      const swingAmp = Math.min(1, curSpeed / 10) * 0.58;
+      const swing = moving ? Math.sin(this.elapsed * swingRate) * swingAmp : 0;
+      const bounce = moving ? Math.abs(Math.sin(this.elapsed * swingRate)) * 0.08 * Math.min(1, curSpeed / 10) : Math.sin(this.elapsed * 2.4) * 0.025;
       if (this.avatar.bodyRoot) {
         this.avatar.bodyRoot.position.y = bounce;
         this.avatar.bodyRoot.rotation.x = moving ? (sprint > 1 ? 0.14 : 0.06) : 0;
@@ -1087,14 +1175,13 @@ export class CityEngine {
       this.avatar.armL.rotation.x = -swing * 0.85;
       this.avatar.armR.rotation.x = swing * 0.85;
 
-      const camYaw = this.playerYaw + this.camYawOffset;
       const camDist = this.camZoomDist;
-      const targetPos = new THREE.Vector3(
+      this.tempTarget.set(
         this.playerPos.x - Math.sin(camYaw) * camDist,
         this.playerPos.y + 3.6 + Math.sin(this.camPitch) * (camDist * 0.5),
         this.playerPos.z - Math.cos(camYaw) * camDist
       );
-      this.camera.position.lerp(targetPos, Math.min(1, dt * 8.5));
+      this.camera.position.lerp(this.tempTarget, Math.min(1, dt * 9.5));
       this.camera.lookAt(this.playerPos.x, this.playerPos.y + 2.1, this.playerPos.z);
     }
   }
@@ -1243,6 +1330,9 @@ export class CityEngine {
       this.sunLight.target.position.set(snapX, 0, snapZ);
       this.sunLight.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
     }
+
+    // Update sky sun position relative to camera so it stays radiant at horizon!
+    this.world.updateSunVisual?.(this.camera.position, this.sunOffset);
 
     this.renderer.render(this.scene, this.camera);
 

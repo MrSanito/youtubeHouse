@@ -578,7 +578,9 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
           <div className="hud-controls-hint">
             {mode === 'heli'
               ? 'WASD / Arrows Fly · E / Space Up · Q / Shift Down · Drag to Look'
-              : 'WASD / Arrows Move · Shift Sprint · Space Jump · E Car · H Horn · Drag to Look'}
+              : inCar
+              ? 'WASD / Arrows Drive · C Inside View · E Exit Car · H Horn · Drag to Look'
+              : 'WASD / Arrows Move · Shift Sprint · Space Jump · E Car · Drag to Look'}
           </div>
 
           <MobileControls
@@ -668,6 +670,18 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
             >
               {inCar ? '🚶' : '🚗'}
             </button>
+            {mode === 'explore' && inCar && (
+              <button
+                className="round-btn"
+                title="Inside Car / Chase Camera (C)"
+                onClick={() => {
+                  const cm = engineRef.current?.toggleCarCam();
+                  if (cm) showToast(cm === 'cockpit' ? 'Interior Cockpit View' : 'Chase View');
+                }}
+              >
+                🎥
+              </button>
+            )}
             <button
               className="round-btn"
               title="Change car color"

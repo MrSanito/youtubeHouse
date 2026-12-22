@@ -1,11 +1,12 @@
-// Deterministic massive 15x15 city layout with grand avenues, neighborhood streets,
-// a wide river cutting straight through the middle of the city (row 7), twin waterfront plazas,
-// 6 community parks, and 1,616 spacious buildable plots sorted outward from the riverfront center.
+// Deterministic massive 21x21 city layout (3,184 buildable plots!) with grand avenues,
+// neighborhood streets, a wide river cutting straight through the middle (row 10),
+// twin waterfront plazas, 12 community parks, and dedicated 2x2 landmark superblocks
+// for Shri Ram Mandir (Ayodhya) and Jama Masjid (Delhi).
 
 export const CITY = {
-  GRID_COLS: 15,
-  GRID_ROWS: 15,
-  AVENUE_INDICES: new Set([0, 3, 6, 9, 12, 15]),
+  GRID_COLS: 21,
+  GRID_ROWS: 21,
+  AVENUE_INDICES: new Set([0, 3, 6, 9, 12, 15, 18, 21]),
   AVENUE_W: 22,
   STREET_W: 12,
   SIDEWALK_W: 2.6,
@@ -13,9 +14,9 @@ export const CITY = {
   PLOT_ROWS: 2,
   PLOT_W: 14,
   PLOT_D: 16,
-  RIVER_ROW: 7, // Exact middle row -> river divides north & south halves!
+  RIVER_ROW: 10, // Exact middle row -> river divides north & south halves evenly!
   RIVER_HALF_W: 16.2, // Bold 32.4-unit wide scenic river right down the middle!
-  WORLD_SIZE: 14000, // Vast ground stretching seamlessly till eternity into horizon fog
+  WORLD_SIZE: 18000, // Vast ground stretching seamlessly till eternity into horizon fog
 };
 
 const BLOCK_W = CITY.PLOT_COLS * CITY.PLOT_W + CITY.SIDEWALK_W * 2; // 61.2
@@ -84,10 +85,14 @@ export function getCityLayout() {
   const blocks = [];
   const plots = [];
   const plotMap = new Map();
-  const parkSet = new Set(['2,4', '12,4', '2,10', '12,10', '4,2', '10,2']);
-  const ramKeys = new Set(['4,9', '5,9', '4,10', '5,10']);
-  const jamaKeys = new Set(['9,9', '10,9', '9,10', '10,10']);
-  const colLetters = 'ABCDEFGHIJKLMNO';
+  const parkSet = new Set([
+    '2,4', '18,4', '2,16', '18,16',
+    '5,6', '15,6', '5,14', '15,14',
+    '7,2', '13,2', '7,18', '13,18',
+  ]);
+  const ramKeys = new Set(['7,12', '8,12', '7,13', '8,13']);
+  const jamaKeys = new Set(['12,12', '13,12', '12,13', '13,13']);
+  const colLetters = 'ABCDEFGHIJKLMNOPQRSTU';
 
   for (let row = 0; row < CITY.GRID_ROWS; row++) {
     for (let col = 0; col < CITY.GRID_COLS; col++) {
@@ -95,9 +100,9 @@ export function getCityLayout() {
       const zr = zAxis.blockRanges[row];
       const key = `${col},${row}`;
       let type = 'residential';
-      if (col === 7 && (row === 6 || row === 8)) {
+      if (col === 10 && (row === 9 || row === 11)) {
         // Twin Waterfront Plazas framing the central river!
-        type = row === 8 ? 'plaza' : 'north_plaza';
+        type = row === 11 ? 'plaza' : 'north_plaza';
       } else if (row === CITY.RIVER_ROW) {
         type = 'river';
       } else if (ramKeys.has(key)) {
@@ -139,7 +144,7 @@ export function getCityLayout() {
           const ringDist = Math.hypot(x * 0.88, z * 1.18);
 
           // Slightly prefer central riverfront skyline blocks
-          const centerBonus = Math.abs(col - 7) <= 2 && Math.abs(row - 7) <= 2 ? -22 : 0;
+          const centerBonus = Math.abs(col - 10) <= 2 && Math.abs(row - 10) <= 2 ? -22 : 0;
           const isRiverfront = riverDist < 54;
           const riverBonus = isRiverfront ? -10 : 0;
 
