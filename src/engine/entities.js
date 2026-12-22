@@ -297,15 +297,26 @@ export function createHelicopter() {
 }
 
 export class ConfettiSystem {
-  constructor(scene) {
+  constructor(scene, maxParticles = 140) {
     this.scene = scene;
+    this.maxParticles = maxParticles;
     this.particles = [];
     this.colors = [0xff4e3a, 0xffd147, 0x22c55e, 0x0ea5e9, 0x8b5cf6, 0xff6b9d, 0xffffff];
+    this.matCache = this.colors.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+    this.sparkMatCache = new Map();
   }
 
-  burst(x, y, z, count = 42, spread = 16) {
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: this.colors[i % this.colors.length] });
+  getSparkMat(color) {
+    if (!this.sparkMatCache.has(color)) {
+      this.sparkMatCache.set(color, new THREE.MeshBasicMaterial({ color }));
+    }
+    return this.sparkMatCache.get(color);
+  }
+
+  burst(x, y, z, count = 36, spread = 16) {
+    const budget = Math.min(count, Math.max(0, this.maxParticles - this.particles.length));
+    for (let i = 0; i < budget; i++) {
+      const mat = this.matCache[i % this.matCache.length];
       const mesh = new THREE.Mesh(icosaGeo, mat);
       const s = 0.28 + Math.random() * 0.36;
       mesh.scale.set(s, s, s);
@@ -316,20 +327,20 @@ export class ConfettiSystem {
       const spd = (0.35 + Math.random() * 0.65) * spread;
       this.particles.push({
         mesh,
-        mat,
         vx: Math.cos(angle) * spd,
         vy: 8 + Math.random() * 14,
         vz: Math.sin(angle) * spd,
-        life: 1.5 + Math.random() * 1.1,
+        life: 1.4 + Math.random() * 1.0,
         age: 0,
       });
     }
   }
 
-  // Impact spark / dust puff on collisions!
-  sparks(x, y, z, color = 0xffe066, count = 10) {
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color });
+  // Impact spark / dust puff on collisions (reuses cached materials!)
+  sparks(x, y, z, color = 0xffe066, count = 8) {
+    const budget = Math.min(count, Math.max(0, this.maxParticles - this.particles.length));
+    const mat = this.getSparkMat(color);
+    for (let i = 0; i < budget; i++) {
       const mesh = new THREE.Mesh(boxGeo, mat);
       mesh.scale.setScalar(0.28 + Math.random() * 0.22);
       mesh.position.set(x, y, z);
@@ -338,11 +349,10 @@ export class ConfettiSystem {
       const spd = 4 + Math.random() * 8;
       this.particles.push({
         mesh,
-        mat,
         vx: Math.cos(a) * spd,
         vy: 3 + Math.random() * 6,
         vz: Math.sin(a) * spd,
-        life: 0.35 + Math.random() * 0.28,
+        life: 0.35 + Math.random() * 0.25,
         age: 0,
       });
     }
@@ -354,7 +364,6 @@ export class ConfettiSystem {
       p.age += dt;
       if (p.age >= p.life) {
         this.scene.remove(p.mesh);
-        p.mat.dispose();
         this.particles.splice(i, 1);
         continue;
       }
@@ -372,8 +381,9 @@ export class ConfettiSystem {
   dispose() {
     for (const p of this.particles) {
       this.scene.remove(p.mesh);
-      p.mat.dispose();
     }
     this.particles = [];
+    for (const m of this.matCache) m.dispose();
+    for (const m of this.sparkMatCache.values()) m.dispose();
   }
 }

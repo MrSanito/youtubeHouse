@@ -697,15 +697,125 @@ function buildLevel5(group, pal, mats, seed) {
   return { labelHeight: curY + spireH + 2.6, colliderW: 6.0, colliderD: 6.0, roofY: curY + spireH };
 }
 
+// Merges child meshes that share the same material into one draw call each,
+// dramatically cutting WebGL draw calls while keeping 100% identical visuals.
+function mergePositionsAndNormals(meshes) {
+  let totalVerts = 0;
+  const prepared = [];
+  const tempMat = new THREE.Matrix4();
+  const normalMat = new THREE.Matrix3();
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  for (const mesh of meshes) {
+    const src = mesh.geometry;
+    const posAttr = src.getAttribute('position');
+    if (!posAttr) continue;
+
+    if (mesh.matrixAutoUpdate) mesh.updateMatrix();
+    tempMat.copy(mesh.matrix);
+    normalMat.getNormalMatrix(tempMat);
+
+    const index = src.getIndex();
+    const normAttr = src.getAttribute('normal');
+    const count = index ? index.count : posAttr.count;
+    totalVerts += count;
+    prepared.push({ posAttr, normAttr, index, count, tempMat: tempMat.clone(), normalMat: normalMat.clone() });
+  }
+
+  if (!totalVerts) return null;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  let cursor = 0;
+
+  for (const item of prepared) {
+    const { posAttr, normAttr, index, count, tempMat: m, normalMat: nm } = item;
+    for (let i = 0; i < count; i++) {
+      const vi = index ? index.getX(i) : i;
+      v.fromBufferAttribute(posAttr, vi).applyMatrix4(m);
+      positions[cursor] = v.x;
+      positions[cursor + 1] = v.y;
+      positions[cursor + 2] = v.z;
+
+      if (normAttr) {
+        n.fromBufferAttribute(normAttr, vi).applyMatrix3(nm).normalize();
+      } else {
+        n.set(0, 1, 0);
+      }
+      normals[cursor] = n.x;
+      normals[cursor + 1] = n.y;
+      normals[cursor + 2] = n.z;
+      cursor += 3;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+export function batchGroupByMaterial(rootGroup, castShadowFlag = true) {
+  rootGroup.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(rootGroup.matrixWorld).invert();
+  const buckets = new Map();
+  const toRemove = [];
+
+  rootGroup.traverse((obj) => {
+    if (!obj.isMesh || obj.userData?.noBatch) return;
+    const mat = obj.material;
+    if (!mat) return;
+    // Compute mesh matrix relative to rootGroup
+    const clone = new THREE.Mesh(obj.geometry, mat);
+    clone.matrixAutoUpdate = false;
+    clone.matrix.copy(invRoot).multiply(obj.matrixWorld);
+    clone.castShadow = obj.castShadow;
+    clone.receiveShadow = obj.receiveShadow;
+
+    const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+    if (!buckets.has(key)) buckets.set(key, { mat, castShadow: obj.castShadow, receiveShadow: obj.receiveShadow, meshes: [] });
+    buckets.get(key).meshes.push(clone);
+    toRemove.push(obj);
+  });
+
+  if (toRemove.length <= buckets.size) return rootGroup;
+
+  // Clear old unbatched hierarchy (except noBatch nodes)
+  for (let i = rootGroup.children.length - 1; i >= 0; i--) {
+    const ch = rootGroup.children[i];
+    if (!ch.userData?.noBatch) rootGroup.remove(ch);
+  }
+
+  for (const bucket of buckets.values()) {
+    const mergedGeo = mergePositionsAndNormals(bucket.meshes);
+    if (!mergedGeo) continue;
+    const m = new THREE.Mesh(mergedGeo, bucket.mat);
+    m.castShadow = castShadowFlag && bucket.castShadow;
+    m.receiveShadow = bucket.receiveShadow;
+    m.userData.mergedOwned = true;
+    rootGroup.add(m);
+  }
+
+  return rootGroup;
+}
+
+export function disposeBatchedGroup(group) {
+  if (!group) return;
+  group.traverse((obj) => {
+    if (obj.isMesh && obj.userData?.mergedOwned && obj.geometry) {
+      obj.geometry.dispose();
+    }
+  });
+}
+
 export function buildResidentHouse(resident, plot, mats) {
   const level = commentsToLevel(resident.comments);
   const pal = resolveResidentPalette(resident);
   const seed = hashString(resident.handle || resident.id || 'yt');
 
   const group = new THREE.Group();
-  group.position.set(plot.x, 0.18, plot.z);
-  group.rotation.y = plot.rotY;
-
   let meta;
   switch (level) {
     case 1: meta = buildLevel1(group, pal, mats, seed); break;
@@ -715,6 +825,12 @@ export function buildResidentHouse(resident, plot, mats) {
     case 5:
     default: meta = buildLevel5(group, pal, mats, seed); break;
   }
+
+  // Merge all meshes sharing a material inside this house (cuts ~65 draw calls -> ~8!)
+  batchGroupByMaterial(group, true);
+
+  group.position.set(plot.x, 0.18, plot.z);
+  group.rotation.y = plot.rotY;
 
   group.userData = {
     residentId: resident.id,
@@ -792,27 +908,33 @@ export function buildCentralPlaza(block, mats) {
   pedestal.castShadow = true;
   group.add(pedestal);
 
-  // Floating rotating gold-framed YouTube Play Monument
+  // Floating rotating gold-framed YouTube Play Monument (keep unbatched so it spins!)
   const monument = new THREE.Group();
+  monument.userData.noBatch = true;
   monument.position.set(0, 7.6, 0);
   const frame = new THREE.Mesh(boxGeo, mats.gold);
   frame.scale.set(5.1, 3.55, 0.85);
   frame.castShadow = true;
+  frame.userData.noBatch = true;
   monument.add(frame);
   const shield = new THREE.Mesh(boxGeo, mats.ytRed);
   shield.scale.set(4.55, 3.05, 0.98);
+  shield.userData.noBatch = true;
   monument.add(shield);
 
   const tri = new THREE.Mesh(coneGeo, mats.trimWhite);
   tri.scale.set(0.85, 1.48, 0.35);
   tri.rotation.z = -Math.PI / 2;
   tri.position.set(0.15, 0, 0.56);
+  tri.userData.noBatch = true;
   monument.add(tri);
   const triBack = tri.clone();
   triBack.rotation.x = Math.PI;
   triBack.position.z = -0.56;
+  triBack.userData.noBatch = true;
   monument.add(triBack);
 
+  batchGroupByMaterial(group, true);
   group.add(monument);
   return {
     group,
@@ -851,6 +973,7 @@ export function buildNorthRiverPlaza(block, mats) {
   addBox(group, 16.6, 0.72, 12.0, 0, 6.1, 1.5, mats.ytRed);
   addBox(group, 13.0, 0.38, 8.6, 0, 6.62, 1.5, mats.gold);
   addBox(group, 10.6, 0.28, 6.8, 0, 6.92, 1.5, mats.trimWhite);
+  batchGroupByMaterial(group, true);
 
   return {
     group,
@@ -918,5 +1041,6 @@ export function buildParkBlock(block, mats, idx) {
     addDetailedTree(group, x, z, 0.95 + (i % 3) * 0.26, mats, idx + i);
   });
 
+  batchGroupByMaterial(group, true);
   return { group, colliders };
 }

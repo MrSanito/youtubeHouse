@@ -84,7 +84,9 @@ export function getCityLayout() {
   const blocks = [];
   const plots = [];
   const plotMap = new Map();
-  const parkSet = new Set(['2,4', '12,4', '2,10', '12,10', '4,12', '10,12', '4,2', '10,2']);
+  const parkSet = new Set(['2,4', '12,4', '2,10', '12,10', '4,2', '10,2']);
+  const ramKeys = new Set(['4,9', '5,9', '4,10', '5,10']);
+  const jamaKeys = new Set(['9,9', '10,9', '9,10', '10,10']);
   const colLetters = 'ABCDEFGHIJKLMNO';
 
   for (let row = 0; row < CITY.GRID_ROWS; row++) {
@@ -98,6 +100,10 @@ export function getCityLayout() {
         type = row === 8 ? 'plaza' : 'north_plaza';
       } else if (row === CITY.RIVER_ROW) {
         type = 'river';
+      } else if (ramKeys.has(key)) {
+        type = 'landmark_ram';
+      } else if (jamaKeys.has(key)) {
+        type = 'landmark_jama';
       } else if (parkSet.has(key)) {
         type = 'park';
       }
@@ -187,6 +193,31 @@ export function getCityLayout() {
     };
   });
 
+  function makeSuperblock(id, name, keys) {
+    const matched = blocks.filter((b) => keys.has(b.key));
+    const xMin = Math.min(...matched.map((b) => b.xMin));
+    const xMax = Math.max(...matched.map((b) => b.xMax));
+    const zMin = Math.min(...matched.map((b) => b.zMin));
+    const zMax = Math.max(...matched.map((b) => b.zMax));
+    return {
+      id,
+      name,
+      xMin,
+      xMax,
+      zMin,
+      zMax,
+      cx: (xMin + xMax) / 2,
+      cz: (zMin + zMax) / 2,
+      w: xMax - xMin,
+      d: zMax - zMin,
+    };
+  }
+
+  const landmarks = {
+    ramMandir: makeSuperblock('ram_mandir', 'Shri Ram Mandir', ramKeys),
+    jamaMasjid: makeSuperblock('jama_masjid', 'Jama Masjid', jamaKeys),
+  };
+
   cachedLayout = {
     xAxis,
     zAxis,
@@ -196,6 +227,7 @@ export function getCityLayout() {
     plots,
     plotMap,
     bridges,
+    landmarks,
     blockW: BLOCK_W,
     blockD: BLOCK_D,
     cityWidth: xAxis.total,

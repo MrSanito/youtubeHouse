@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CAR_PAINTS } from '@/lib/config';
 import { CITY, getCityLayout } from '@/lib/cityLayout';
-import { buildResidentHouse, createBuildingMaterials } from './buildings';
+import { buildResidentHouse, createBuildingMaterials, disposeBatchedGroup } from './buildings';
 import { buildCityWorld } from './world';
 import {
   ConfettiSystem,
@@ -21,9 +21,7 @@ import { drawMinimap } from './minimap';
 import { soundFX } from '@/lib/audio';
 
 const DAY_SKY = new THREE.Color(0x91caf7);
-const NIGHT_SKY = new THREE.Color(0x0c142d);
 const DAY_FOG = new THREE.Color(0xd2ebfe);
-const NIGHT_FOG = new THREE.Color(0x111c3d);
 
 export class CityEngine {
   constructor({
@@ -48,9 +46,6 @@ export class CityEngine {
 
     this.selectedId = null;
     this.mode = 'aerial'; // 'aerial' | 'explore' | 'heli'
-    this.dragMode = 'pan'; // 'pan' | 'orbit' — default PAN so drone glides effortlessly!
-    this.isNight = false;
-    this.nightFactor = 0;
     this.carColorIdx = 0;
     this.inCar = true;
 
@@ -83,12 +78,29 @@ export class CityEngine {
     this.droneMove = new THREE.Vector3();
     this.upVec = new THREE.Vector3(0, 1, 0);
 
-    // Renderer
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Detect low-end / mobile hardware to tune pixels, shadows, antialias & entity counts
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+    const mem = typeof navigator !== 'undefined' ? navigator.deviceMemory || 8 : 8;
+    const isMobile = typeof window !== 'undefined' && (window.innerWidth <= 900 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || ''));
+    this.isLowEnd = isMobile || cores <= 4 || mem <= 4;
+    this.fpsAccum = 0;
+    this.fpsFrames = 0;
+    this.downgraded = false;
+    this.lastSnapX = NaN;
+    this.lastSnapZ = NaN;
+    this.lastLabelTick = 0;
+    this.isHidden = false;
+
+    // Renderer (adaptive AA & pixel ratio for crisp speed on low-end devices)
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isLowEnd,
+      powerPreference: 'default',
+    });
+    const maxPR = this.isLowEnd ? 1.15 : 1.5;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPR));
     this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isLowEnd ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.07;
     container.appendChild(this.renderer.domElement);
@@ -103,21 +115,28 @@ export class CityEngine {
     this.camera = new THREE.PerspectiveCamera(50, aspect, 1.5, 9500);
     this.camera.position.set(145, 255, 425);
 
-    // Aerial Drone OrbitControls
+    // Aerial Drone OrbitControls — PAN & ZOOM ONLY (no orbit/rotate)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
+    this.controls.enableRotate = false;
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = false; // Glide cleanly horizontally across the entire map!
     this.controls.panSpeed = 1.3;
     this.controls.zoomSpeed = 1.18;
-    this.controls.rotateSpeed = 0.72;
-    this.controls.minPolarAngle = 0.06; // Nearly straight top-down drone satellite angle
-    this.controls.maxPolarAngle = Math.PI * 0.485;
     this.controls.minDistance = 16;
     this.controls.maxDistance = 1450;
     this.controls.target.set(0, 0, 0);
-    this.applyDragMode('pan');
+    this.controls.mouseButtons = {
+      LEFT: THREE.MOUSE.PAN,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    this.controls.touches = {
+      ONE: THREE.TOUCH.PAN,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
+    this.renderer.domElement.style.cursor = 'grab';
 
     // Lighting with shadow camera centered dynamically on view target
     this.hemiLight = new THREE.HemisphereLight(0xe5f5ff, 0x6ea851, 0.9);
@@ -127,10 +146,11 @@ export class CityEngine {
     this.sunLight = new THREE.DirectionalLight(0xfff6e0, 1.34);
     this.sunLight.position.copy(this.sunOffset);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    const shadowSize = this.isLowEnd ? 1024 : 1536;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 1400;
-    const sd = 420;
+    const sd = this.isLowEnd ? 320 : 400;
     this.sunLight.shadow.camera.left = -sd;
     this.sunLight.shadow.camera.right = sd;
     this.sunLight.shadow.camera.top = sd;
@@ -139,23 +159,9 @@ export class CityEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Stars for Night Mode
-    const starGeo = new THREE.BufferGeometry();
-    const starPos = [];
-    for (let i = 0; i < 850; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 1350 + Math.random() * 1100;
-      const y = 260 + Math.random() * 900;
-      starPos.push(Math.cos(a) * r, y, Math.sin(a) * r);
-    }
-    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
-    this.starMat = new THREE.PointsMaterial({ color: 0xeef5ff, size: 4.2, transparent: true, opacity: 0 });
-    this.stars = new THREE.Points(starGeo, this.starMat);
-    this.scene.add(this.stars);
-
-    // Materials & World
+    // Materials & World (adaptive counts for low-end devices)
     this.mats = createBuildingMaterials();
-    this.world = buildCityWorld(this.scene, this.layout, this.mats);
+    this.world = buildCityWorld(this.scene, this.layout, this.mats, { isLowEnd: this.isLowEnd });
 
     this.housesGroup = new THREE.Group();
     this.scene.add(this.housesGroup);
@@ -182,10 +188,16 @@ export class CityEngine {
     this.heli.group.visible = false;
     this.scene.add(this.heli.group);
 
-    this.confetti = new ConfettiSystem(this.scene);
-    this.labels = new LabelsOverlay(labelsContainer, (id) => {
-      if (this.callbacks.onSelectResident) this.callbacks.onSelectResident(id);
-    });
+    this.confetti = new ConfettiSystem(this.scene, this.isLowEnd ? 64 : 140);
+    this.labels = new LabelsOverlay(
+      labelsContainer,
+      (id) => {
+        if (this.callbacks.onSelectResident) this.callbacks.onSelectResident(id);
+      },
+      this.isLowEnd ? 22 : 40,
+      (landmarkId) => this.focusLandmark(landmarkId)
+    );
+    this.labels.setLandmarks(this.world.landmarks);
 
     this.raycaster = new THREE.Raycaster();
     this.mouseNdc = new THREE.Vector2();
@@ -197,34 +209,6 @@ export class CityEngine {
     this.lastHudTick = 0;
     this.rafId = 0;
     this.animate();
-  }
-
-  applyDragMode(mode) {
-    this.dragMode = mode === 'orbit' ? 'orbit' : 'pan';
-    if (this.dragMode === 'pan') {
-      this.controls.mouseButtons = {
-        LEFT: THREE.MOUSE.PAN,
-        MIDDLE: THREE.MOUSE.DOLLY,
-        RIGHT: THREE.MOUSE.ROTATE,
-      };
-      this.controls.touches = {
-        ONE: THREE.TOUCH.PAN,
-        TWO: THREE.TOUCH.DOLLY_ROTATE,
-      };
-      this.renderer.domElement.style.cursor = 'grab';
-    } else {
-      this.controls.mouseButtons = {
-        LEFT: THREE.MOUSE.ROTATE,
-        MIDDLE: THREE.MOUSE.DOLLY,
-        RIGHT: THREE.MOUSE.PAN,
-      };
-      this.controls.touches = {
-        ONE: THREE.TOUCH.ROTATE,
-        TWO: THREE.TOUCH.DOLLY_PAN,
-      };
-      this.renderer.domElement.style.cursor = 'default';
-    }
-    return this.dragMode;
   }
 
   setMinimapCanvas(canvas) {
@@ -249,7 +233,10 @@ export class CityEngine {
       const needsRebuild = !prevMesh || prevMesh.userData.sig !== sig;
 
       if (needsRebuild) {
-        if (prevMesh) this.housesGroup.remove(prevMesh);
+        if (prevMesh) {
+          this.housesGroup.remove(prevMesh);
+          disposeBatchedGroup(prevMesh);
+        }
         const mesh = buildResidentHouse(r, plot, this.mats);
         mesh.userData.sig = sig;
         this.housesGroup.add(mesh);
@@ -281,6 +268,7 @@ export class CityEngine {
     for (const [id, mesh] of this.houseMeshes.entries()) {
       if (!aliveIds.has(id)) {
         this.housesGroup.remove(mesh);
+        disposeBatchedGroup(mesh);
         this.houseMeshes.delete(id);
         this.heightMap.delete(id);
         this.popAnims.delete(id);
@@ -360,6 +348,33 @@ export class CityEngine {
     );
   }
 
+  focusLandmark(id) {
+    const lm = this.world.landmarks.find((x) => x.id === id);
+    if (!lm) return;
+    if (this.mode !== 'aerial') this.setMode('aerial');
+    const b = lm.bounds;
+    this.startFlyTo(
+      new THREE.Vector3(b.cx + 38, 72, b.cz + 148),
+      new THREE.Vector3(b.cx, 18, b.cz - 4),
+      0.85
+    );
+  }
+
+  enterLandmark(id) {
+    const lm = this.world.landmarks.find((x) => x.id === id);
+    if (!lm) return;
+    const b = lm.bounds;
+    // Drop on foot right in front of the grand entrance steps facing straight inside!
+    this.inCar = false;
+    this.carSpeed = 0;
+    this.playerPos.set(b.cx, 0.25, b.zMax + 6);
+    this.playerYaw = Math.PI; // Facing -Z straight into the gate!
+    this.carPos.set(b.cx + 16, 0.14, b.zMax + 10);
+    this.carYaw = Math.PI / 2;
+    this.camYawOffset = 0;
+    this.setMode('explore');
+  }
+
   focusPlot(plotId) {
     const plot = this.layout.plotMap.get(plotId);
     if (!plot) return;
@@ -392,7 +407,7 @@ export class CityEngine {
 
     if (nextMode === 'aerial') {
       this.controls.enabled = true;
-      this.applyDragMode(this.dragMode);
+      this.renderer.domElement.style.cursor = 'grab';
       this.avatar.group.visible = false;
       this.car.group.visible = false;
       this.heli.group.visible = false;
@@ -416,11 +431,6 @@ export class CityEngine {
     if (this.callbacks.onModeChange) {
       this.callbacks.onModeChange(nextMode, { inCar: this.inCar });
     }
-  }
-
-  toggleNight() {
-    this.isNight = !this.isNight;
-    return this.isNight;
   }
 
   toggleCar() {
@@ -598,6 +608,11 @@ export class CityEngine {
   }
 
   getActiveGroundY(x, z) {
+    // Check walkable grand monument staircases & elevated marble halls first!
+    for (const lm of this.world.landmarks) {
+      const ly = lm.sampleGroundY(x, z);
+      if (ly !== null) return ly;
+    }
     const rz = this.layout.getRiverCenterZ(x);
     if (Math.abs(z - rz) < CITY.RIVER_HALF_W + 7.5) return 0.31; // Bridge deck
     for (const b of this.layout.blocks) {
@@ -635,7 +650,7 @@ export class CityEngine {
         this.draggingLook = true;
       } else {
         this.flyAnim = null;
-        if (this.dragMode === 'pan') dom.style.cursor = 'grabbing';
+        dom.style.cursor = 'grabbing';
       }
     };
     dom.addEventListener('pointerdown', this.onPointerDown);
@@ -658,7 +673,7 @@ export class CityEngine {
 
     this.onPointerUp = (e) => {
       this.draggingLook = false;
-      if (this.mode === 'aerial' && this.dragMode === 'pan') {
+      if (this.mode === 'aerial') {
         dom.style.cursor = 'grab';
       }
       const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
@@ -692,6 +707,12 @@ export class CityEngine {
       }
     };
     window.addEventListener('keydown', this.onKeyDown);
+
+    this.onVisibilityChange = () => {
+      this.isHidden = document.hidden;
+      if (!this.isHidden) this.clock.getDelta(); // reset delta spike after returning
+    };
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     this.onKeyUp = (e) => {
       this.keys.delete(e.code);
@@ -887,7 +908,7 @@ export class CityEngine {
 
     this.heliPos.x += Math.sin(this.heliYaw) * f * speed * dt;
     this.heliPos.z += Math.cos(this.heliYaw) * f * speed * dt;
-    // Keep helicopter safely above skyscrapers & rooftops below!
+    // Keep helicopter safely above skyscrapers & towering landmarks!
     let floorY = 12;
     for (const c of this.houseColliders) {
       if (
@@ -895,6 +916,15 @@ export class CityEngine {
         Math.abs(this.heliPos.z - c.z) < c.halfD + 6
       ) {
         floorY = Math.max(floorY, (c.roofY || 12) + 6);
+      }
+    }
+    for (const lm of this.world.landmarks) {
+      const b = lm.bounds;
+      if (
+        this.heliPos.x > b.xMin - 8 && this.heliPos.x < b.xMax + 8 &&
+        this.heliPos.z > b.zMin - 8 && this.heliPos.z < b.zMax + 8
+      ) {
+        floorY = Math.max(floorY, 68);
       }
     }
     this.heliPos.y = Math.max(floorY, Math.min(260, this.heliPos.y + up * 40 * dt));
@@ -923,27 +953,30 @@ export class CityEngine {
 
   animate = () => {
     this.rafId = requestAnimationFrame(this.animate);
-    const dt = Math.min(0.05, this.clock.getDelta());
+    if (this.isHidden) return; // Pause GPU work in background tabs!
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, rawDt);
     this.elapsed += dt;
+
+    // Runtime adaptive quality guard: if sustained FPS < 26, gracefully drop pixel ratio & shadows
+    if (!this.downgraded && rawDt > 0 && rawDt < 0.25) {
+      this.fpsAccum += rawDt;
+      this.fpsFrames += 1;
+      if (this.fpsFrames >= 90) {
+        const avgFps = this.fpsFrames / this.fpsAccum;
+        if (avgFps < 26) {
+          this.downgraded = true;
+          this.renderer.setPixelRatio(1.0);
+          this.renderer.shadowMap.enabled = false;
+          this.sunLight.castShadow = false;
+        }
+        this.fpsAccum = 0;
+        this.fpsFrames = 0;
+      }
+    }
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
 
-    // Smooth Day / Night transition
-    const targetNight = this.isNight ? 1 : 0;
-    this.nightFactor += (targetNight - this.nightFactor) * Math.min(1, dt * 3.5);
-    this.scene.background.lerpColors(DAY_SKY, NIGHT_SKY, this.nightFactor);
-    this.scene.fog.color.lerpColors(DAY_FOG, NIGHT_FOG, this.nightFactor);
-    this.sunLight.intensity = 1.34 - this.nightFactor * 0.9;
-    this.sunLight.color.setHex(this.nightFactor > 0.5 ? 0x99b8ff : 0xfff6e0);
-    this.hemiLight.intensity = 0.9 - this.nightFactor * 0.44;
-    this.starMat.opacity = Math.max(0, (this.nightFactor - 0.35) / 0.65);
-
-    this.mats.windowDay.emissiveIntensity = this.nightFactor * 1.45;
-    this.mats.windowSky.emissiveIntensity = this.nightFactor * 0.85;
-    this.mats.porchLampMat.emissiveIntensity = 0.18 + this.nightFactor * 1.85;
-    this.mats.crownGlowMat.emissiveIntensity = 0.25 + this.nightFactor * 1.6;
-    this.mats.beaconMat.emissiveIntensity = 0.35 + (Math.sin(this.elapsed * 5.2) * 0.5 + 0.5) * (0.9 + this.nightFactor * 1.8);
-    this.world.setNightIntensity(this.nightFactor);
-    this.car.setNight(this.nightFactor);
+    this.mats.beaconMat.emissiveIntensity = 0.55 + (Math.sin(this.elapsed * 5.2) * 0.5 + 0.5) * 0.9;
 
     this.world.updateAmbient(dt, this.elapsed, this.mode === 'explore' ? (this.inCar ? this.carPos : this.playerPos) : null);
     this.confetti.update(dt);
@@ -991,19 +1024,28 @@ export class CityEngine {
       shadowFocus = this.heliPos;
     }
 
-    // Follow view focus with directional sun shadow frustum so shadows stay crisp across the 15x15 city!
+    // Only move shadow camera when view shifts >= 16 units
     const snapX = Math.round(shadowFocus.x / 16) * 16;
     const snapZ = Math.round(shadowFocus.z / 16) * 16;
-    this.sunLight.target.position.set(snapX, 0, snapZ);
-    this.sunLight.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
+    if (snapX !== this.lastSnapX || snapZ !== this.lastSnapZ) {
+      this.lastSnapX = snapX;
+      this.lastSnapZ = snapZ;
+      this.sunLight.target.position.set(snapX, 0, snapZ);
+      this.sunLight.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
+    }
 
     this.renderer.render(this.scene, this.camera);
 
-    const w = this.container.clientWidth || 1;
-    const h = this.container.clientHeight || 1;
-    this.labels.update(this.camera, w, h, this.selectedId, this.mode);
+    // Throttle DOM @handle label projection to ~24 Hz (~16 Hz on low-end)
+    const labelInterval = this.isLowEnd ? 0.062 : 0.04;
+    if (this.elapsed - this.lastLabelTick >= labelInterval) {
+      this.lastLabelTick = this.elapsed;
+      const w = this.container.clientWidth || 1;
+      const h = this.container.clientHeight || 1;
+      this.labels.update(this.camera, w, h, this.selectedId, this.mode);
+    }
 
-    if (this.mode !== 'aerial' && this.elapsed - this.lastHudTick > 0.065) {
+    if (this.mode !== 'aerial' && this.elapsed - this.lastHudTick > 0.1) {
       this.lastHudTick = this.elapsed;
       const pos = this.mode === 'heli' ? this.heliPos : this.inCar ? this.carPos : this.playerPos;
       const yaw = this.mode === 'heli' ? this.heliYaw : this.inCar ? this.carYaw : this.playerYaw;
@@ -1038,6 +1080,8 @@ export class CityEngine {
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    for (const mesh of this.houseMeshes.values()) disposeBatchedGroup(mesh);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);

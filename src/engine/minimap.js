@@ -51,7 +51,11 @@ export function drawMinimap(ctx, size, layout, residents, playerPos, playerYaw, 
     if (x1 > size || y1 > size || x1 + w < 0 || y1 + h < 0) continue;
 
     ctx.fillStyle =
-      b.type === 'plaza' || b.type === 'north_plaza'
+      b.type === 'landmark_ram'
+        ? '#f59f00'
+        : b.type === 'landmark_jama'
+        ? '#198754'
+        : b.type === 'plaza' || b.type === 'north_plaza'
         ? '#f3efe6'
         : b.type === 'park'
         ? '#6bc858'

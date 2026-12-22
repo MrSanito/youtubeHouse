@@ -27,8 +27,6 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
   );
   const [selectedId, setSelectedId] = useState(null);
   const [mode, setMode] = useState('aerial'); // aerial | explore | heli
-  const [dragMode, setDragMode] = useState('pan'); // pan | orbit
-  const [isNight, setIsNight] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [inCar, setInCar] = useState(true);
   const [speedKmh, setSpeedKmh] = useState(0);
@@ -145,20 +143,6 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
     if (next) soundFX.playPop();
   };
 
-  const handleToggleNight = () => {
-    const next = engineRef.current?.toggleNight() ?? !isNight;
-    setIsNight(next);
-    soundFX.playPop();
-  };
-
-  const handleToggleDragMode = () => {
-    const next = dragMode === 'pan' ? 'orbit' : 'pan';
-    setDragMode(next);
-    engineRef.current?.applyDragMode(next);
-    soundFX.playPop();
-    showToast(next === 'pan' ? 'Pan Mode: Left-drag glides map' : 'Orbit Mode: Left-drag rotates camera');
-  };
-
   const searchMatches = useMemo(() => {
     const q = normalizeHandle(searchQuery).toLowerCase();
     if (!q) return residents.slice(0, 6);
@@ -189,7 +173,15 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
     const engine = engineRef.current;
     if (!engine) return;
 
-    if (place === 'center') {
+    if (place === 'ram') {
+      engine.focusLandmark('ram_mandir');
+    } else if (place === 'ram_walk') {
+      engine.enterLandmark('ram_mandir');
+    } else if (place === 'jama') {
+      engine.focusLandmark('jama_masjid');
+    } else if (place === 'jama_walk') {
+      engine.enterLandmark('jama_masjid');
+    } else if (place === 'center') {
       engine.focusPoint(0, 4, 0, [72, 66, 128]);
     } else if (place === 'river') {
       engine.focusPoint(0, 2, layout.riverCenterBase, [155, 92, 145]);
@@ -384,18 +376,6 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
             <span>Full City</span>
           </button>
           <button
-            className={`dock-btn ${dragMode === 'pan' ? 'active-soft' : ''}`}
-            onClick={handleToggleDragMode}
-            title="Switch Left-Drag between Glide (Pan) and Rotate (Orbit)"
-          >
-            <span aria-hidden="true">{dragMode === 'pan' ? '🖐️' : '🔄'}</span>
-            <span>{dragMode === 'pan' ? 'Pan' : 'Orbit'}</span>
-          </button>
-          <button className={`dock-btn ${isNight ? 'active' : ''}`} onClick={handleToggleNight}>
-            <span aria-hidden="true">{isNight ? '☀️' : '🌙'}</span>
-            <span>{isNight ? 'Day' : 'Night'}</span>
-          </button>
-          <button
             className={`dock-btn ${placesOpen ? 'active' : ''}`}
             onClick={() => setPlacesOpen((v) => !v)}
           >
@@ -415,14 +395,18 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
 
       {mode === 'aerial' && (
         <div className="drone-hint">
-          {dragMode === 'pan' ? 'Drag Move' : 'Drag Rotate'} · Right-Drag {dragMode === 'pan' ? 'Rotate' : 'Move'} · WASD / Arrows Glide · Q/E Altitude · Scroll Zoom
+          Drag to Move · WASD / Arrows Glide · Q/E Altitude · Scroll Zoom
         </div>
       )}
 
       {/* Places Popover */}
       {mode === 'aerial' && placesOpen && (
         <div className="popover" role="menu">
-          <div className="popover-title">Quick Destinations</div>
+          <div className="popover-title">Landmarks &amp; Destinations</div>
+          <button className="popover-item" onClick={() => handlePlaceJump('ram')}>🛕 Shri Ram Mandir (Ayodhya)</button>
+          <button className="popover-item" onClick={() => handlePlaceJump('ram_walk')}>🚶 Walk Inside Ram Mandir</button>
+          <button className="popover-item" onClick={() => handlePlaceJump('jama')}>🕌 Jama Masjid (Delhi)</button>
+          <button className="popover-item" onClick={() => handlePlaceJump('jama_walk')}>🚶 Explore Jama Masjid</button>
           <button className="popover-item" onClick={() => handlePlaceJump('center')}>🏛️ Central Plaza</button>
           <button className="popover-item" onClick={() => handlePlaceJump('river')}>🌉 Middle River Bridges</button>
           <button className="popover-item" onClick={() => handlePlaceJump('skyline')}>🏙️ Top Level 5 Tower</button>
@@ -563,9 +547,6 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
             >
               🎨
             </button>
-            <button className="round-btn" title="Toggle Day / Night" onClick={handleToggleNight}>
-              {isNight ? '☀️' : '🌙'}
-            </button>
             <button className="round-btn" title="Turbo Boost!" onClick={() => engineRef.current?.triggerBoost()}>
               🚀
             </button>
@@ -669,7 +650,7 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
               ))}
             </div>
             <div className="info-tips">
-              <strong>Controls:</strong> Drag to glide across the city, right-drag to rotate, scroll to zoom. Switch to <strong>Explore</strong> to drive through streets &amp; river bridges, or <strong>Helicopter</strong> to fly over the skyline!
+              <strong>Controls:</strong> Drag to pan across the city, scroll to zoom, and use WASD/Arrows to glide. Switch to <strong>Explore</strong> to drive through streets &amp; river bridges, or <strong>Helicopter</strong> to fly over the skyline!
             </div>
             <div className="modal-footer">
               <button className="btn-solid-coral" onClick={() => setInfoOpen(false)}>
