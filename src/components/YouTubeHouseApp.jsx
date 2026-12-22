@@ -43,6 +43,63 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
   const [drawerSort, setDrawerSort] = useState('level');
   const [floatingEmojis, setFloatingEmojis] = useState([]);
 
+  // Mobile / Touch control preferences (persisted in localStorage)
+  const [touchMenuOpen, setTouchMenuOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [driveStyle, setDriveStyle] = useState('pedals'); // 'pedals' | 'joystick'
+  const [camSens, setCamSens] = useState(1.0);
+  const [invertY, setInvertY] = useState(false);
+  const [ctrlOpacity, setCtrlOpacity] = useState(0.92);
+  const [forceTouchUI, setForceTouchUI] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('yth_touch_prefs_v1');
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p.driveStyle === 'pedals' || p.driveStyle === 'joystick') setDriveStyle(p.driveStyle);
+        if (typeof p.camSens === 'number') setCamSens(p.camSens);
+        if (typeof p.invertY === 'boolean') setInvertY(p.invertY);
+        if (typeof p.ctrlOpacity === 'number') setCtrlOpacity(p.ctrlOpacity);
+        if (typeof p.forceTouchUI === 'boolean') setForceTouchUI(p.forceTouchUI);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  useEffect(() => {
+    engineRef.current?.setCameraPrefs({ sensitivity: camSens, invertY });
+    try {
+      localStorage.setItem(
+        'yth_touch_prefs_v1',
+        JSON.stringify({ driveStyle, camSens, invertY, ctrlOpacity, forceTouchUI })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [driveStyle, camSens, invertY, ctrlOpacity, forceTouchUI]);
+
+  const handleToggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+        try {
+          await screen.orientation?.lock?.('landscape');
+        } catch {
+          // Optional — some browsers restrict orientation lock
+        }
+      } else {
+        await document.exitFullscreen?.();
+      }
+    } catch {
+      showToast('Fullscreen is not supported on this browser');
+    }
+  };
+
   const residentsRef = useRef(residents);
   useEffect(() => {
     residentsRef.current = residents;
@@ -524,13 +581,81 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
               : 'WASD / Arrows Move · Shift Sprint · Space Jump · E Car · H Horn · Drag to Look'}
           </div>
 
-          <MobileControls mode={mode} inCar={inCar} engineRef={engineRef} />
+          <MobileControls
+            mode={mode}
+            inCar={inCar}
+            engineRef={engineRef}
+            driveStyle={driveStyle}
+            opacity={ctrlOpacity}
+            forceShow={forceTouchUI}
+          />
+
+          {touchMenuOpen && (
+            <div className="touch-settings-card" onClick={(e) => e.stopPropagation()}>
+              <div className="touch-settings-head">
+                <strong>Phone Controls</strong>
+                <button type="button" className="close-x" onClick={() => setTouchMenuOpen(false)}>×</button>
+              </div>
+              <div className="ts-row">
+                <span>Driving</span>
+                <div className="ts-seg">
+                  <button
+                    type="button"
+                    className={driveStyle === 'pedals' ? 'active' : ''}
+                    onClick={() => setDriveStyle('pedals')}
+                  >
+                    Pedals
+                  </button>
+                  <button
+                    type="button"
+                    className={driveStyle === 'joystick' ? 'active' : ''}
+                    onClick={() => setDriveStyle('joystick')}
+                  >
+                    Joystick
+                  </button>
+                </div>
+              </div>
+              <label className="ts-row">
+                <span>Look Sensitivity ({camSens.toFixed(1)}×)</span>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2.0}
+                  step={0.1}
+                  value={camSens}
+                  onChange={(e) => setCamSens(Number(e.target.value))}
+                />
+              </label>
+              <label className="ts-row">
+                <span>Opacity ({Math.round(ctrlOpacity * 100)}%)</span>
+                <input
+                  type="range"
+                  min={0.45}
+                  max={1.0}
+                  step={0.05}
+                  value={ctrlOpacity}
+                  onChange={(e) => setCtrlOpacity(Number(e.target.value))}
+                />
+              </label>
+              <label className="ts-check">
+                <input type="checkbox" checked={invertY} onChange={(e) => setInvertY(e.target.checked)} />
+                <span>Invert Vertical Look</span>
+              </label>
+              <label className="ts-check">
+                <input type="checkbox" checked={forceTouchUI} onChange={(e) => setForceTouchUI(e.target.checked)} />
+                <span>Always Show Touch Pad</span>
+              </label>
+              <div className="ts-tip">
+                Tip: Push joystick to outer edge to auto-run · Pinch to zoom · Double-tap screen to recenter camera.
+              </div>
+            </div>
+          )}
 
           <div className="hud-right-actions">
             <button className="round-btn" title="Central Plaza" onClick={() => engineRef.current?.teleportHome()}>
               🏠
             </button>
-            <button className="round-btn" title="Back to Full City" onClick={() => engineRef.current?.setMode('aerial')}>
+            <button className="round-btn" title="Back to Full City" onClick={() => { setTouchMenuOpen(false); engineRef.current?.setMode('aerial'); }}>
               ✕
             </button>
             <button
@@ -552,6 +677,20 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
               }}
             >
               🎨
+            </button>
+            <button
+              className="round-btn"
+              title="Fullscreen + Landscape"
+              onClick={handleToggleFullscreen}
+            >
+              {isFullscreen ? '🗗' : '⛶'}
+            </button>
+            <button
+              className={`round-btn ${touchMenuOpen ? 'active' : ''}`}
+              title="Phone Control Settings"
+              onClick={() => setTouchMenuOpen((v) => !v)}
+            >
+              ⚙️
             </button>
             <button className="round-btn" title="Turbo Boost!" onClick={() => engineRef.current?.triggerBoost()}>
               🚀

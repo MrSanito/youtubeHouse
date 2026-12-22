@@ -66,13 +66,31 @@ export class CityEngine {
     this.boostTimer = 0;
 
     this.camYawOffset = 0;
-    this.camPitch = 0.28;
+    this.camPitch = 0.24;
+    this.camZoomDist = 14.8;
+    this.camVelYaw = 0;
+    this.camVelPitch = 0;
+    this.camSensitivity = 1.0;
+    this.invertLookY = false;
     this.draggingLook = false;
     this.lookPointerId = null;
+    this.activePointers = new Map(); // pointerId -> { x, y } for pinch-to-zoom!
+    this.lastPinchDist = null;
+    this.lastTapTime = 0;
     this.lastPointer = { x: 0, y: 0 };
     this.pointerDownPos = { x: 0, y: 0 };
     this.keys = new Set();
-    this.virtualInput = { forward: 0, turn: 0, up: 0, sprint: false };
+    this.virtualInput = {
+      forward: 0,
+      strafe: 0,
+      turn: 0,
+      throttle: 0,
+      steer: 0,
+      up: 0,
+      sprint: false,
+      autoSprint: false,
+      cameraRelative: false,
+    };
 
     // Scratch vectors for drone gliding
     this.droneForward = new THREE.Vector3();
@@ -419,8 +437,17 @@ export class CityEngine {
     this.draggingLook = false;
     this.lookPointerId = null;
     this.virtualInput.forward = 0;
+    this.virtualInput.strafe = 0;
     this.virtualInput.turn = 0;
+    this.virtualInput.throttle = 0;
+    this.virtualInput.steer = 0;
     this.virtualInput.up = 0;
+    this.virtualInput.autoSprint = false;
+    this.camVelYaw = 0;
+    this.camVelPitch = 0;
+    this.activePointers.clear();
+    this.lastPinchDist = null;
+    this.camZoomDist = nextMode === 'heli' ? 28 : this.inCar ? 15.2 : 11.2;
     soundFX.playMode();
 
     if (nextMode === 'aerial') {
@@ -502,6 +529,34 @@ export class CityEngine {
 
   setVirtualInput(partial = {}) {
     Object.assign(this.virtualInput, partial);
+  }
+
+  setCameraPrefs({ sensitivity, invertY } = {}) {
+    if (typeof sensitivity === 'number' && Number.isFinite(sensitivity)) {
+      this.camSensitivity = Math.max(0.4, Math.min(2.2, sensitivity));
+    }
+    if (typeof invertY === 'boolean') {
+      this.invertLookY = invertY;
+    }
+  }
+
+  resetCameraBehind() {
+    this.camYawOffset = 0;
+    this.camPitch = this.mode === 'heli' ? 0.26 : 0.22;
+    this.camVelYaw = 0;
+    this.camVelPitch = 0;
+    this.camZoomDist = this.mode === 'heli' ? 28 : this.inCar ? 15.2 : 11.2;
+    soundFX.playPop();
+  }
+
+  vibrate(ms = 24) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(ms);
+      }
+    } catch {
+      // ignore unsupported
+    }
   }
 
   triggerJump() {
@@ -636,6 +691,7 @@ export class CityEngine {
 
     if (hitStrength > 0.4 && isCar && Math.abs(this.carSpeed) > 10) {
       soundFX.playBump();
+      this.vibrate(36);
       this.confetti.sparks(hitX, 1.3, hitZ, hitStrength >= 1 ? 0xffe066 : 0xe2e8f0, 9);
       this.camShake = Math.min(0.65, this.camShake + Math.abs(this.carSpeed) * 0.014);
       this.carSpeed *= 0.35;
@@ -687,9 +743,23 @@ export class CityEngine {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.lastPointer = { x: e.clientX, y: e.clientY };
       if (this.mode !== 'aerial') {
-        if (this.lookPointerId === null) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activePointers.size === 2) {
+          const pts = Array.from(this.activePointers.values());
+          this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          this.draggingLook = false;
+          this.lookPointerId = null;
+        } else if (this.activePointers.size === 1) {
+          // Double-tap open screen to re-center camera smoothly behind player/car
+          const now = performance.now();
+          if (now - this.lastTapTime < 260 && e.pointerType === 'touch') {
+            this.resetCameraBehind();
+          }
+          this.lastTapTime = now;
           this.lookPointerId = e.pointerId;
           this.draggingLook = true;
+          this.camVelYaw = 0;
+          this.camVelPitch = 0;
         }
       } else {
         this.flyAnim = null;
@@ -698,23 +768,50 @@ export class CityEngine {
     };
     dom.addEventListener('pointerdown', this.onPointerDown);
 
-    this.onWheel = () => {
+    this.onWheel = (e) => {
       this.flyAnim = null;
+      if (this.mode !== 'aerial') {
+        const minD = this.mode === 'heli' ? 16 : 6.5;
+        const maxD = this.mode === 'heli' ? 58 : 28;
+        this.camZoomDist = Math.max(minD, Math.min(maxD, this.camZoomDist + e.deltaY * 0.015));
+      }
     };
     dom.addEventListener('wheel', this.onWheel, { passive: true });
 
     this.onPointerMove = (e) => {
+      if (this.mode !== 'aerial' && this.activePointers.has(e.pointerId)) {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activePointers.size === 2) {
+          const pts = Array.from(this.activePointers.values());
+          const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          if (this.lastPinchDist !== null) {
+            const delta = this.lastPinchDist - d;
+            const minD = this.mode === 'heli' ? 16 : 6.5;
+            const maxD = this.mode === 'heli' ? 58 : 28;
+            this.camZoomDist = Math.max(minD, Math.min(maxD, this.camZoomDist + delta * 0.055));
+          }
+          this.lastPinchDist = d;
+          return;
+        }
+      }
       if (this.draggingLook && this.mode !== 'aerial' && e.pointerId === this.lookPointerId) {
         const dx = e.clientX - this.lastPointer.x;
         const dy = e.clientY - this.lastPointer.y;
-        this.camYawOffset -= dx * 0.0065;
-        this.camPitch = Math.max(0.08, Math.min(0.95, this.camPitch + dy * 0.0055));
+        const ySign = this.invertLookY ? -1 : 1;
+        const vy = -dx * 0.0068 * this.camSensitivity;
+        const vp = dy * 0.0056 * this.camSensitivity * ySign;
+        this.camYawOffset += vy;
+        this.camPitch = Math.max(0.06, Math.min(0.95, this.camPitch + vp));
+        this.camVelYaw = vy * 0.72;
+        this.camVelPitch = vp * 0.55;
         this.lastPointer = { x: e.clientX, y: e.clientY };
       }
     };
     window.addEventListener('pointermove', this.onPointerMove);
 
     this.onPointerUp = (e) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size < 2) this.lastPinchDist = null;
       if (e.pointerId === this.lookPointerId) {
         this.draggingLook = false;
         this.lookPointerId = null;
@@ -729,6 +826,11 @@ export class CityEngine {
     };
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerUp);
+
+    // Block iOS Safari elastic pinch-gesture zoom on the WebGL canvas
+    this.onGesturePrevent = (e) => e.preventDefault();
+    dom.addEventListener('gesturestart', this.onGesturePrevent, { passive: false });
+    dom.addEventListener('gesturechange', this.onGesturePrevent, { passive: false });
 
     this.onKeyDown = (e) => {
       const tag = e.target?.tagName;
@@ -854,19 +956,38 @@ export class CityEngine {
   }
 
   updateExplore(dt) {
+    // Apply smooth camera look inertia when finger is lifted
+    if (!this.draggingLook) {
+      if (Math.abs(this.camVelYaw) > 0.0002 || Math.abs(this.camVelPitch) > 0.0002) {
+        this.camYawOffset += this.camVelYaw;
+        this.camPitch = Math.max(0.06, Math.min(0.95, this.camPitch + this.camVelPitch));
+        const damp = Math.pow(0.04, dt);
+        this.camVelYaw *= damp;
+        this.camVelPitch *= damp;
+      }
+    }
+
     const keyF = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
                  (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
     const keyTurn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
                     (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
-    const f = Math.abs(this.virtualInput.forward) > 0.08 ? this.virtualInput.forward : keyF;
-    const turn = Math.abs(this.virtualInput.turn) > 0.08 ? this.virtualInput.turn : keyTurn;
     const boostMult = this.boostTimer > 0 ? 1.75 : 1.0;
 
     if (this.inCar) {
+      const f = this.virtualInput.throttle !== 0
+        ? this.virtualInput.throttle
+        : Math.abs(this.virtualInput.forward) > 0.08
+        ? this.virtualInput.forward
+        : keyF;
+      const turn = this.virtualInput.steer !== 0
+        ? this.virtualInput.steer
+        : Math.abs(this.virtualInput.turn) > 0.08
+        ? this.virtualInput.turn
+        : keyTurn;
       const maxFwd = 38 * boostMult;
       const accel = 46 * boostMult;
-      if (f > 0) this.carSpeed = Math.min(maxFwd, this.carSpeed + accel * dt);
-      else if (f < 0) this.carSpeed = Math.max(-16, this.carSpeed - accel * 0.9 * dt);
+      if (f > 0) this.carSpeed = Math.min(maxFwd * Math.max(0.35, f), this.carSpeed + accel * f * dt);
+      else if (f < 0) this.carSpeed = Math.max(-16 * Math.abs(f), this.carSpeed + accel * 0.9 * f * dt);
       else this.carSpeed *= Math.pow(0.24, dt);
 
       if (Math.abs(this.carSpeed) > 0.4) {
@@ -888,13 +1009,13 @@ export class CityEngine {
       this.playerSpeed = Math.abs(this.carSpeed);
 
       const camYaw = this.carYaw + this.camYawOffset;
-      const camDist = 14.8;
+      const camDist = this.camZoomDist;
       const targetPos = new THREE.Vector3(
         this.carPos.x - Math.sin(camYaw) * camDist,
-        this.carPos.y + 5.4 + Math.sin(this.camPitch) * 6.5,
+        this.carPos.y + 4.4 + Math.sin(this.camPitch) * (camDist * 0.56),
         this.carPos.z - Math.cos(camYaw) * camDist
       );
-      this.camera.position.lerp(targetPos, Math.min(1, dt * 7.5));
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 7.8));
       if (this.camShake > 0.01) {
         this.camera.position.x += (Math.random() - 0.5) * this.camShake;
         this.camera.position.y += (Math.random() - 0.5) * this.camShake * 0.6;
@@ -902,16 +1023,44 @@ export class CityEngine {
       }
       this.camera.lookAt(this.carPos.x, this.carPos.y + 2.0, this.carPos.z);
     } else {
-      const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.sprint ? 1.85 : 1.0;
+      const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.sprint || this.virtualInput.autoSprint ? 1.85 : 1.0;
       const moveSpeed = 12.5 * sprint * boostMult;
-      if (turn !== 0) this.playerYaw += turn * 2.7 * dt;
-      const moving = Math.abs(f) > 0.08;
-      if (moving) {
-        this.playerPos.x += Math.sin(this.playerYaw) * f * moveSpeed * dt;
-        this.playerPos.z += Math.cos(this.playerYaw) * f * moveSpeed * dt;
-        this.playerSpeed = Math.abs(f) * moveSpeed;
+      let moving = false;
+
+      if (this.virtualInput.cameraRelative && (Math.abs(this.virtualInput.forward) > 0.05 || Math.abs(this.virtualInput.strafe) > 0.05)) {
+        // AAA Mobile Camera-Relative movement (GTA / Genshin / Roblox style!)
+        const camYaw = this.playerYaw + this.camYawOffset;
+        const vf = this.virtualInput.forward;
+        const vs = this.virtualInput.strafe || 0;
+        const vx = Math.sin(camYaw) * vf - Math.cos(camYaw) * vs;
+        const vz = Math.cos(camYaw) * vf + Math.sin(camYaw) * vs;
+        const mag = Math.min(1, Math.hypot(vx, vz));
+        if (mag > 0.05) {
+          moving = true;
+          const nx = vx / Math.hypot(vx, vz);
+          const nz = vz / Math.hypot(vx, vz);
+          this.playerPos.x += nx * moveSpeed * mag * dt;
+          this.playerPos.z += nz * moveSpeed * mag * dt;
+          this.playerSpeed = moveSpeed * mag;
+
+          // Smoothly rotate avatar toward travel direction while compensating camYawOffset
+          // so the camera stays completely steady where the player aimed!
+          const targetYaw = Math.atan2(nx, nz);
+          const diff = Math.atan2(Math.sin(targetYaw - this.playerYaw), Math.cos(targetYaw - this.playerYaw));
+          const deltaYaw = diff * Math.min(1, dt * 11);
+          this.playerYaw += deltaYaw;
+          this.camYawOffset -= deltaYaw;
+        }
       } else {
-        this.playerSpeed = 0;
+        if (keyTurn !== 0) this.playerYaw += keyTurn * 2.7 * dt;
+        moving = keyF !== 0;
+        if (moving) {
+          this.playerPos.x += Math.sin(this.playerYaw) * keyF * moveSpeed * dt;
+          this.playerPos.z += Math.cos(this.playerYaw) * keyF * moveSpeed * dt;
+          this.playerSpeed = moveSpeed;
+        } else {
+          this.playerSpeed = 0;
+        }
       }
 
       this.resolveCollisions(this.playerPos, 0.85);
@@ -932,12 +1081,13 @@ export class CityEngine {
       this.avatar.armR.rotation.x = swing * 0.85;
 
       const camYaw = this.playerYaw + this.camYawOffset;
+      const camDist = this.camZoomDist;
       const targetPos = new THREE.Vector3(
-        this.playerPos.x - Math.sin(camYaw) * 10.5,
-        this.playerPos.y + 4.4 + Math.sin(this.camPitch) * 4.5,
-        this.playerPos.z - Math.cos(camYaw) * 10.5
+        this.playerPos.x - Math.sin(camYaw) * camDist,
+        this.playerPos.y + 3.6 + Math.sin(this.camPitch) * (camDist * 0.5),
+        this.playerPos.z - Math.cos(camYaw) * camDist
       );
-      this.camera.position.lerp(targetPos, Math.min(1, dt * 8));
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 8.5));
       this.camera.lookAt(this.playerPos.x, this.playerPos.y + 2.1, this.playerPos.z);
     }
   }
@@ -994,10 +1144,11 @@ export class CityEngine {
     this.heli.tailRotor.rotation.x += dt * 32;
 
     const camYaw = this.heliYaw + this.camYawOffset;
+    const hDist = Math.max(16, this.camZoomDist);
     const targetCam = new THREE.Vector3(
-      this.heliPos.x - Math.sin(camYaw) * 28,
-      this.heliPos.y + 13 + Math.sin(this.camPitch) * 10,
-      this.heliPos.z - Math.cos(camYaw) * 28
+      this.heliPos.x - Math.sin(camYaw) * hDist,
+      this.heliPos.y + 11 + Math.sin(this.camPitch) * (hDist * 0.45),
+      this.heliPos.z - Math.cos(camYaw) * hDist
     );
     this.camera.position.lerp(targetCam, Math.min(1, dt * 6));
     this.camera.lookAt(this.heliPos.x, this.heliPos.y - 2.5, this.heliPos.z);
@@ -1138,6 +1289,8 @@ export class CityEngine {
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.renderer.domElement.removeEventListener('gesturestart', this.onGesturePrevent);
+    this.renderer.domElement.removeEventListener('gesturechange', this.onGesturePrevent);
     this.controls.dispose();
     this.labels.dispose();
     this.confetti.dispose();
