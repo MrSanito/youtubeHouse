@@ -85,28 +85,71 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const mTemp = new THREE.Matrix4();
   const mPart = new THREE.Matrix4();
 
-  // Shared materials
-  const groundMat = new THREE.MeshStandardMaterial({ color: 0x95de68, roughness: 0.96, flatShading: true });
-  const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0x87d15b, roughness: 0.96, flatShading: true });
-  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3c434b, roughness: 0.92, flatShading: true });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.88, flatShading: true });
-  const yellowDashMat = new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.72 });
-  const whiteLineMat = new THREE.MeshStandardMaterial({ color: 0xf5f7f8, roughness: 0.75 });
-  const riverMat = new THREE.MeshStandardMaterial({
-    color: 0x24a5f5,
-    emissive: 0x0e67b8,
-    emissiveIntensity: 0.14,
-    roughness: 0.16,
-    metalness: 0.2,
+  // Shared materials (with polygonOffset where needed so layers are 100% Z-fight-free at any zoom!)
+  const groundMat = new THREE.MeshStandardMaterial({
+    color: 0x95de68,
+    roughness: 0.96,
     flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 4,
+    polygonOffsetUnits: 4,
+  });
+  const grassEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0x87d15b,
+    roughness: 0.96,
+    flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3c434b, roughness: 0.92, flatShading: true });
+  const asphaltZMat = new THREE.MeshStandardMaterial({
+    color: 0x3f464f,
+    roughness: 0.92,
+    flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.88, flatShading: true });
+  const yellowDashMat = new THREE.MeshStandardMaterial({
+    color: 0xf4c430,
+    roughness: 0.72,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const whiteLineMat = new THREE.MeshStandardMaterial({
+    color: 0xf5f7f8,
+    roughness: 0.75,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const riverMat = new THREE.MeshStandardMaterial({
+    color: 0x1ea6fa,
+    emissive: 0x0b73c9,
+    emissiveIntensity: 0.22,
+    roughness: 0.14,
+    metalness: 0.22,
+    flatShading: true,
+    side: THREE.DoubleSide,
   });
   const riverFoamMat = new THREE.MeshStandardMaterial({
     color: 0xe3f6ff,
     transparent: true,
-    opacity: 0.6,
+    opacity: 0.65,
     roughness: 0.35,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
-  const bankMat = new THREE.MeshStandardMaterial({ color: 0xdfd89e, roughness: 0.94, flatShading: true });
+  const bankMat = new THREE.MeshStandardMaterial({
+    color: 0xdfd89e,
+    roughness: 0.94,
+    flatShading: true,
+    side: THREE.DoubleSide,
+  });
   const quayMat = new THREE.MeshStandardMaterial({ color: 0xedf1f4, roughness: 0.82, flatShading: true });
   const bridgeMat = new THREE.MeshStandardMaterial({ color: 0xd3d9de, roughness: 0.82, flatShading: true });
   const archMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42, flatShading: true });
@@ -142,18 +185,26 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     emissiveIntensity: 0.14,
     roughness: 0.22,
   });
-  const emptyPlotMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
+  const emptyPlotMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.95,
+    flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
 
-  // 1. Endless ground plane (18,000 x 18,000)
+  // 1. Endless ground plane (18,000 x 18,000), safely dropped to y = -0.60 so zero Z-fighting!
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(CITY.WORLD_SIZE, CITY.WORLD_SIZE), groundMat);
   ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.6;
   ground.receiveShadow = true;
   worldGroup.add(ground);
 
   // 1b. Radiant Sky Sun (visible disc + golden corona + delicate rays, follows camera horizon!)
   const sunGroup = new THREE.Group();
   const sunCore = new THREE.Mesh(
-    new THREE.SphereGeometry(95, 18, 14),
+    new THREE.SphereGeometry(85, 18, 14),
     new THREE.MeshBasicMaterial({ color: 0xfffef0, fog: false, depthWrite: false })
   );
   const sunHalo = new THREE.Sprite(
@@ -163,10 +214,10 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
-      opacity: 0.9,
+      opacity: 0.92,
     })
   );
-  sunHalo.scale.set(1180, 1180, 1);
+  sunHalo.scale.set(980, 980, 1);
   const sunWide = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: makeSunGlowTexture(128, false),
@@ -174,10 +225,10 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
-      opacity: 0.48,
+      opacity: 0.5,
     })
   );
-  sunWide.scale.set(2200, 2200, 1);
+  sunWide.scale.set(1850, 1850, 1);
   sunGroup.add(sunWide, sunHalo, sunCore);
   sunGroup.renderOrder = -1;
   scene.add(sunGroup);
@@ -185,7 +236,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const sunDirScratch = new THREE.Vector3();
   function updateSunVisual(cameraPos, sunOffsetVec) {
     sunDirScratch.copy(sunOffsetVec).normalize();
-    sunGroup.position.copy(cameraPos).addScaledVector(sunDirScratch, 3600);
+    sunGroup.position.copy(cameraPos).addScaledVector(sunDirScratch, 2900);
   }
 
   // 2. Wide bold middle river extending ±8,500 units till eternity
@@ -214,7 +265,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       positions.push(p.x - nx * halfWidth, yLevel, p.z - nz * halfWidth);
       if (i < pts.length - 1) {
         const a = i * 2;
-        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        // Counter-clockwise winding when viewed from +Y so river & bank normals face straight UP!
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
       }
     }
     const geo = new THREE.BufferGeometry();
@@ -224,11 +276,11 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     return geo;
   }
 
-  const bankMesh = new THREE.Mesh(makeRibbonGeo(riverPts, CITY.RIVER_HALF_W + 4.2, 0.03), bankMat);
+  const bankMesh = new THREE.Mesh(makeRibbonGeo(riverPts, CITY.RIVER_HALF_W + 4.8, -0.18), bankMat);
   bankMesh.receiveShadow = true;
   worldGroup.add(bankMesh);
 
-  const riverMesh = new THREE.Mesh(makeRibbonGeo(riverPts, CITY.RIVER_HALF_W, 0.075), riverMat);
+  const riverMesh = new THREE.Mesh(makeRibbonGeo(riverPts, CITY.RIVER_HALF_W, -0.02), riverMat);
   riverMesh.receiveShadow = true;
   worldGroup.add(riverMesh);
 
@@ -280,23 +332,24 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   worldGroup.add(ramMandir.group, jamaMasjid.group);
   worldColliders.push(...ramMandir.colliders, ...jamaMasjid.colliders);
 
-  // 3. Instanced Asphalt Roads (split cleanly around Ram Mandir & Jama Masjid superblocks!)
-  const roadMats = [];
+  // 3. Instanced Asphalt Roads (separated vertically X vs Z + thick slabs above y=-0.60 ground!)
+  const roadMatsX = [];
+  const roadMatsZ = [];
   function pushRoadSegmentX(cx, cz, w, len) {
     if (len < 2) return;
-    dummy.position.set(cx, 0.06, cz);
+    dummy.position.set(cx, -0.21, cz);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(w, 0.08, len);
+    dummy.scale.set(w, 0.6, len); // top = +0.09 (0.69 above ground!)
     dummy.updateMatrix();
-    roadMats.push(dummy.matrix.clone());
+    roadMatsX.push(dummy.matrix.clone());
   }
   function pushRoadSegmentZ(cx, cz, len, w) {
     if (len < 2) return;
-    dummy.position.set(cx, 0.062, cz);
+    dummy.position.set(cx, -0.19, cz);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(len, 0.08, w);
+    dummy.scale.set(len, 0.6, w); // top = +0.11 (cleanly above roadsX!)
     dummy.updateMatrix();
-    roadMats.push(dummy.matrix.clone());
+    roadMatsZ.push(dummy.matrix.clone());
   }
   for (const r of layout.roadsX) {
     const blocked = landmarkBlocks.find((lm) => r.center > lm.xMin && r.center < lm.xMax);
@@ -325,11 +378,17 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       pushRoadSegmentZ(cursor + tail / 2, r.center, tail, r.width);
     }
   }
-  const roadsInst = new THREE.InstancedMesh(boxGeo, asphaltMat, roadMats.length);
-  roadMats.forEach((m, i) => roadsInst.setMatrixAt(i, m));
-  roadsInst.receiveShadow = true;
-  roadsInst.instanceMatrix.needsUpdate = true;
-  worldGroup.add(roadsInst);
+  const roadsInstX = new THREE.InstancedMesh(boxGeo, asphaltMat, roadMatsX.length);
+  roadMatsX.forEach((m, i) => roadsInstX.setMatrixAt(i, m));
+  roadsInstX.receiveShadow = true;
+  roadsInstX.instanceMatrix.needsUpdate = true;
+  worldGroup.add(roadsInstX);
+
+  const roadsInstZ = new THREE.InstancedMesh(boxGeo, asphaltZMat, roadMatsZ.length);
+  roadMatsZ.forEach((m, i) => roadsInstZ.setMatrixAt(i, m));
+  roadsInstZ.receiveShadow = true;
+  roadsInstZ.instanceMatrix.needsUpdate = true;
+  worldGroup.add(roadsInstZ);
 
   // 4. Bridges batched via InstancedMesh (decks, rails, posts, cables, arches!)
   const archR = CITY.RIVER_HALF_W + 2.8;
@@ -464,18 +523,18 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     for (const br of layout.xAxis.blockRanges) {
       for (let x = br.min + 4; x < br.max - 2.5; x += 8.5) {
         if (insideLandmark(x, rz.center, 0.5)) continue;
-        dummy.position.set(x, 0.112, rz.center);
+        dummy.position.set(x, 0.15, rz.center);
         dummy.rotation.set(0, 0, 0);
         if (rz.isAvenue) {
-          dummy.scale.set(4.0, 0.02, 0.34);
-          dummy.position.z = rz.center - 0.4;
+          dummy.scale.set(4.0, 0.03, 0.38);
+          dummy.position.z = rz.center - 0.45;
           dummy.updateMatrix();
           dashMatrices.push(dummy.matrix.clone());
-          dummy.position.z = rz.center + 0.4;
+          dummy.position.z = rz.center + 0.45;
           dummy.updateMatrix();
           dashMatrices.push(dummy.matrix.clone());
         } else {
-          dummy.scale.set(3.5, 0.02, 0.3);
+          dummy.scale.set(3.6, 0.03, 0.34);
           dummy.updateMatrix();
           dashMatrices.push(dummy.matrix.clone());
         }
@@ -487,18 +546,18 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       for (let z = br.min + 4; z < br.max - 2.5; z += 8.5) {
         if (insideLandmark(rx.center, z, 0.5)) continue;
         const overRiver = Math.abs(z - layout.getRiverCenterZ(rx.center)) < CITY.RIVER_HALF_W + 7;
-        dummy.position.set(rx.center, overRiver ? 0.31 : 0.112, z);
+        dummy.position.set(rx.center, overRiver ? 0.34 : 0.15, z);
         dummy.rotation.set(0, 0, 0);
         if (rx.isAvenue) {
-          dummy.scale.set(0.34, 0.02, 4.0);
-          dummy.position.x = rx.center - 0.4;
+          dummy.scale.set(0.38, 0.03, 4.0);
+          dummy.position.x = rx.center - 0.45;
           dummy.updateMatrix();
           dashMatrices.push(dummy.matrix.clone());
-          dummy.position.x = rx.center + 0.4;
+          dummy.position.x = rx.center + 0.45;
           dummy.updateMatrix();
           dashMatrices.push(dummy.matrix.clone());
         } else {
-          dummy.scale.set(0.3, 0.02, 3.5);
+          dummy.scale.set(0.34, 0.03, 3.6);
           dummy.updateMatrix();
           dashMatrices.push(dummy.matrix.clone());
         }
@@ -514,9 +573,9 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
         if (cz < layout.minZ + 1 || cz > layout.maxZ - 1) continue;
         for (let i = 0; i < cwX; i++) {
           const t = (i + 0.5) / cwX - 0.5;
-          dummy.position.set(rx.center + t * (rx.width - 2.4), 0.115, cz);
+          dummy.position.set(rx.center + t * (rx.width - 2.4), 0.155, cz);
           dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(1.1, 0.02, 2.7);
+          dummy.scale.set(1.15, 0.03, 2.75);
           dummy.updateMatrix();
           stripeMatrices.push(dummy.matrix.clone());
         }
@@ -527,9 +586,9 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
         if (cx < layout.minX + 1 || cx > layout.maxX - 1) continue;
         for (let i = 0; i < cwZ; i++) {
           const t = (i + 0.5) / cwZ - 0.5;
-          dummy.position.set(cx, 0.115, rz.center + t * (rz.width - 2.4));
+          dummy.position.set(cx, 0.155, rz.center + t * (rz.width - 2.4));
           dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(2.7, 0.02, 1.1);
+          dummy.scale.set(2.75, 0.03, 1.15);
           dummy.updateMatrix();
           stripeMatrices.push(dummy.matrix.clone());
         }
@@ -542,8 +601,14 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   // 6b. ROAD BOUNDARIES: crisp white shoulder edge lines, raised concrete curbs, red/white
   // avenue corner safety curbs, central avenue concrete medians + delineator bollards,
   // and outer ring-road steel W-beam highway guardrails (all InstancedMesh = ~5 draw calls!)
-  const shoulderMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.72 });
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0xcbd2d9, roughness: 0.88, flatShading: true });
+  const shoulderMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f7fa,
+    roughness: 0.72,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0xe2e7ec, roughness: 0.88, flatShading: true });
   const curbRedMat = new THREE.MeshStandardMaterial({ color: 0xd94336, roughness: 0.76, flatShading: true });
   const medianMat = new THREE.MeshStandardMaterial({ color: 0xadb7c2, roughness: 0.85, flatShading: true });
   const guardrailMat = new THREE.MeshStandardMaterial({ color: 0xcad3dc, roughness: 0.44, metalness: 0.62 });
@@ -559,62 +624,61 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
 
   // White shoulder edge lines + raised medians on grand avenues
   for (const rz of layout.roadsZ) {
-    const edgeOff = rz.width / 2 - 0.55;
+    const edgeOff = rz.width / 2 - 0.6;
     for (const br of layout.xAxis.blockRanges) {
       if (insideLandmark((br.min + br.max) / 2, rz.center, 0.5)) continue;
       for (const side of [-1, 1]) {
-        dummy.position.set(br.center, 0.114, rz.center + side * edgeOff);
+        dummy.position.set(br.center, 0.155, rz.center + side * edgeOff);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(br.size - 0.8, 0.02, 0.28);
+        dummy.scale.set(br.size - 0.8, 0.03, 0.44);
         dummy.updateMatrix();
         shoulderMats.push(dummy.matrix.clone());
       }
       if (rz.isAvenue) {
         const medLen = Math.max(4, br.size - 12);
-        dummy.position.set(br.center, 0.28, rz.center);
+        dummy.position.set(br.center, 0.3, rz.center);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(medLen, 0.36, 0.92);
+        dummy.scale.set(medLen, 0.38, 1.0);
         dummy.updateMatrix();
         medianMats.push(dummy.matrix.clone());
 
-        // Yellow safety end-caps & slim reflective bollards
         for (const end of [-1, 1]) {
           dummy.position.set(br.center + end * (medLen / 2 - 0.45), 0.72, rz.center);
-          dummy.scale.set(0.24, 0.62, 0.24);
+          dummy.scale.set(0.28, 0.62, 0.28);
           dummy.updateMatrix();
           bollardMats.push(dummy.matrix.clone());
         }
         dummy.position.set(br.center, 0.72, rz.center);
-        dummy.scale.set(0.2, 0.55, 0.2);
+        dummy.scale.set(0.24, 0.55, 0.24);
         dummy.updateMatrix();
         bollardMats.push(dummy.matrix.clone());
       }
     }
   }
   for (const rx of layout.roadsX) {
-    const edgeOff = rx.width / 2 - 0.55;
+    const edgeOff = rx.width / 2 - 0.6;
     for (const br of layout.zAxis.blockRanges) {
       if (insideLandmark(rx.center, (br.min + br.max) / 2, 0.5)) continue;
       const isRiverSpan = Math.abs(br.center - layout.getRiverCenterZ(rx.center)) < CITY.RIVER_HALF_W + 8;
       if (isRiverSpan) continue;
       for (const side of [-1, 1]) {
-        dummy.position.set(rx.center + side * edgeOff, 0.114, br.center);
+        dummy.position.set(rx.center + side * edgeOff, 0.155, br.center);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0.28, 0.02, br.size - 0.8);
+        dummy.scale.set(0.44, 0.03, br.size - 0.8);
         dummy.updateMatrix();
         shoulderMats.push(dummy.matrix.clone());
       }
       if (rx.isAvenue) {
         const medLen = Math.max(4, br.size - 12);
-        dummy.position.set(rx.center, 0.28, br.center);
+        dummy.position.set(rx.center, 0.3, br.center);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0.92, 0.36, medLen);
+        dummy.scale.set(1.0, 0.38, medLen);
         dummy.updateMatrix();
         medianMats.push(dummy.matrix.clone());
 
         for (const end of [-1, 1]) {
           dummy.position.set(rx.center, 0.72, br.center + end * (medLen / 2 - 0.45));
-          dummy.scale.set(0.24, 0.62, 0.24);
+          dummy.scale.set(0.28, 0.62, 0.28);
           dummy.updateMatrix();
           bollardMats.push(dummy.matrix.clone());
         }
@@ -622,13 +686,12 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     }
   }
 
-  // Raised concrete curbs wrapping every block perimeter facing the road!
+  // Raised concrete curbs wrapping every block perimeter facing the road (clean zero-overlap red caps!)
   for (const b of layout.blocks) {
     if (b.type === 'river' || b.type === 'landmark_ram' || b.type === 'landmark_jama') continue;
-    const ch = 0.24;
-    const cw = 0.52;
-    const cy = 0.26;
-    // North & South curbs
+    const ch = 0.22;
+    const cw = 0.72;
+    const cy = 0.25;
     for (const [cz, isNorth] of [[b.zMin + cw / 2, true], [b.zMax - cw / 2, false]]) {
       const roadIdx = isNorth ? b.row : b.row + 1;
       const isAve = CITY.AVENUE_INDICES.has(roadIdx);
@@ -638,16 +701,14 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       dummy.updateMatrix();
       curbMats.push(dummy.matrix.clone());
       if (isAve) {
-        // Painted safety red corner stripes along avenue curbs
         for (const end of [-1, 1]) {
-          dummy.position.set(b.cx + end * (b.w / 2 - 3.6), cy + 0.015, cz);
-          dummy.scale.set(6.2, ch + 0.02, cw + 0.05);
+          dummy.position.set(b.cx + end * (b.w / 2 - 3.6), cy + 0.14, cz);
+          dummy.scale.set(6.2, 0.08, cw + 0.06);
           dummy.updateMatrix();
           curbRedMats.push(dummy.matrix.clone());
         }
       }
     }
-    // West & East curbs
     for (const [cx, isWest] of [[b.xMin + cw / 2, true], [b.xMax - cw / 2, false]]) {
       const roadIdx = isWest ? b.col : b.col + 1;
       const isAve = CITY.AVENUE_INDICES.has(roadIdx);
@@ -658,8 +719,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       curbMats.push(dummy.matrix.clone());
       if (isAve) {
         for (const end of [-1, 1]) {
-          dummy.position.set(cx, cy + 0.015, b.cz + end * (b.d / 2 - 3.6));
-          dummy.scale.set(cw + 0.05, ch + 0.02, 6.2);
+          dummy.position.set(cx, cy + 0.14, b.cz + end * (b.d / 2 - 3.6));
+          dummy.scale.set(cw + 0.06, 0.08, 6.2);
           dummy.updateMatrix();
           curbRedMats.push(dummy.matrix.clone());
         }
@@ -748,9 +809,9 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
 
   for (const b of layout.blocks) {
     if (b.type === 'river' || b.type === 'landmark_ram' || b.type === 'landmark_jama') continue;
-    dummy.position.set(b.cx, 0.11, b.cz);
+    dummy.position.set(b.cx, -0.09, b.cz);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(b.w, 0.22, b.d);
+    dummy.scale.set(b.w, 0.62, b.d); // solid slab from -0.40 up to +0.22 (exact sidewalk top!)
     dummy.updateMatrix();
     sidewalkMats.push(dummy.matrix.clone());
 
@@ -768,8 +829,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       worldGroup.add(built.group);
       worldColliders.push(...built.colliders);
     } else {
-      dummy.position.set(b.cx, 0.2, b.cz);
-      dummy.scale.set(b.w - CITY.SIDEWALK_W * 2, 0.04, b.d - CITY.SIDEWALK_W * 2);
+      dummy.position.set(b.cx, 0.24, b.cz);
+      dummy.scale.set(b.w - CITY.SIDEWALK_W * 2, 0.04, b.d - CITY.SIDEWALK_W * 2); // top = +0.26 (0.04 above sidewalk!)
       dummy.updateMatrix();
       resPadMats.push(dummy.matrix.clone());
     }
@@ -819,7 +880,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const cRiver = new THREE.Color(0x94e37c);
 
   layout.plots.forEach((plot, i) => {
-    dummy.position.set(plot.x, 0.215, plot.z);
+    dummy.position.set(plot.x, 0.285, plot.z); // top = +0.31 (0.05 above resPad!)
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -1212,8 +1273,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       lastRippleTick = elapsed;
       for (let i = 0; i < ripples.length; i++) {
         const rp = ripples[i];
-        vPos.set(rp.x, 0.11, layout.getRiverCenterZ(rp.x) + rp.zOff);
-        vScale.set(rp.sx, 0.035, rp.sz);
+        vPos.set(rp.x, 0.06, layout.getRiverCenterZ(rp.x) + rp.zOff);
+        vScale.set(rp.sx, 0.04, rp.sz);
         mTemp.compose(vPos, idQ, vScale);
         rippleInst.setMatrixAt(i, mTemp);
       }

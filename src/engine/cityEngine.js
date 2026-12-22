@@ -142,10 +142,11 @@ export class CityEngine {
     this.scene.background = DAY_SKY.clone();
     this.scene.fog = new THREE.Fog(DAY_FOG.clone(), 1450, 6800);
 
-    // Camera — high wide drone view showing bigger 21x21 city, central river & sky sun ahead!
+    // Camera — high crisp hero drone view framing the 21x21 city, bright blue river & sky sun!
+    // Dynamic near/far clipping per mode gives 28x sharper depth precision (ZERO Z-fighting!)
     const aspect = (container.clientWidth || 1) / (container.clientHeight || 1);
-    this.camera = new THREE.PerspectiveCamera(50, aspect, 0.35, 13000);
-    this.camera.position.set(175, 315, 535);
+    this.camera = new THREE.PerspectiveCamera(50, aspect, 5.0, 6800);
+    this.camera.position.set(145, 220, 480);
 
     // Aerial Drone OrbitControls — PAN & ZOOM ONLY (no orbit/rotate)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -156,9 +157,9 @@ export class CityEngine {
     this.controls.screenSpacePanning = false; // Glide cleanly horizontally across the entire map!
     this.controls.panSpeed = 1.3;
     this.controls.zoomSpeed = 1.18;
-    this.controls.minDistance = 16;
-    this.controls.maxDistance = 1950;
-    this.controls.target.set(0, 0, 0);
+    this.controls.minDistance = 18;
+    this.controls.maxDistance = 1350;
+    this.controls.target.set(0, 12, 0);
     this.controls.mouseButtons = {
       LEFT: THREE.MOUSE.PAN,
       MIDDLE: THREE.MOUSE.DOLLY,
@@ -170,11 +171,11 @@ export class CityEngine {
     };
     this.renderer.domElement.style.cursor = 'grab';
 
-    // Lighting with shadow camera centered dynamically on view target & sky sun visible ahead!
+    // Lighting with shadow camera centered dynamically on view target & golden sun in forward sky!
     this.hemiLight = new THREE.HemisphereLight(0xe5f5ff, 0x6ea851, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunOffset = new THREE.Vector3(420, 340, -520);
+    this.sunOffset = new THREE.Vector3(390, 165, -560);
     this.sunLight = new THREE.DirectionalLight(0xfff4d6, 1.42);
     this.sunLight.position.copy(this.sunOffset);
     this.sunLight.castShadow = true;
@@ -374,8 +375,8 @@ export class CityEngine {
   focusOverview() {
     if (this.mode !== 'aerial') this.setMode('aerial');
     this.startFlyTo(
-      new THREE.Vector3(175, 315, 535),
-      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(145, 220, 480),
+      new THREE.Vector3(0, 12, 0),
       0.9
     );
   }
@@ -444,6 +445,28 @@ export class CityEngine {
     this.setMode('explore');
   }
 
+  applyCameraClip() {
+    let near = 5.0;
+    let far = 6800;
+    if (this.mode === 'heli') {
+      near = 1.5;
+      far = 6500;
+    } else if (this.mode === 'explore') {
+      if (this.inCar && this.carCamMode === 'cockpit') {
+        near = 0.18;
+        far = 4800;
+      } else {
+        near = 0.8;
+        far = 5600;
+      }
+    }
+    if (this.camera.near !== near || this.camera.far !== far) {
+      this.camera.near = near;
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   setMode(nextMode) {
     if (this.mode === nextMode) return;
     this.mode = nextMode;
@@ -467,6 +490,7 @@ export class CityEngine {
     this.playerVelX = 0;
     this.playerVelZ = 0;
     this.droneVel.set(0, 0, 0);
+    this.applyCameraClip();
     soundFX.playMode();
 
     if (nextMode === 'aerial') {
@@ -521,6 +545,7 @@ export class CityEngine {
       this.car.setDriverVisible?.(this.carCamMode !== 'cockpit');
       this.avatar.group.visible = false;
     }
+    this.applyCameraClip();
     soundFX.playPop();
     if (this.callbacks.onHudUpdate) {
       this.callbacks.onHudUpdate({ speedKmh: 0, inCar: this.inCar, carCamMode: this.carCamMode, mode: this.mode });
@@ -534,6 +559,7 @@ export class CityEngine {
     this.car.setDriverVisible?.(this.carCamMode !== 'cockpit');
     this.camYawOffset = 0;
     this.camPitch = this.carCamMode === 'cockpit' ? 0.04 : 0.26;
+    this.applyCameraClip();
     soundFX.playPop();
     if (this.callbacks.onHudUpdate) {
       this.callbacks.onHudUpdate({
@@ -989,8 +1015,8 @@ export class CityEngine {
     if (alt !== 0) {
       const yDelta = alt * glideSpeed * 0.72 * dt;
       const nextDist = this.camera.position.distanceTo(this.controls.target) + yDelta;
-      if (nextDist >= 18 && nextDist <= 1950) {
-        this.camera.position.y = Math.max(14, Math.min(1650, this.camera.position.y + yDelta));
+      if (nextDist >= 18 && nextDist <= 1350) {
+        this.camera.position.y = Math.max(14, Math.min(1150, this.camera.position.y + yDelta));
       }
     }
 
