@@ -189,6 +189,7 @@ export class CityEngine {
     this.sunLight.shadow.camera.top = sd;
     this.sunLight.shadow.camera.bottom = -sd;
     this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.05;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 

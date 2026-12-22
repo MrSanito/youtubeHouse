@@ -300,6 +300,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const quayInst = new THREE.InstancedMesh(boxGeo, quayMat, quayMats.length);
   quayMats.forEach((m, i) => quayInst.setMatrixAt(i, m));
   quayInst.receiveShadow = true;
+  quayInst.frustumCulled = false;
   quayInst.instanceMatrix.needsUpdate = true;
   worldGroup.add(quayInst);
 
@@ -307,6 +308,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const rippleCount = isLowEnd ? 36 : 64;
   const ripples = [];
   const rippleInst = new THREE.InstancedMesh(boxGeo, riverFoamMat, rippleCount);
+  rippleInst.frustumCulled = false;
   for (let i = 0; i < rippleCount; i++) {
     ripples.push({
       x: -2400 + rand() * 4800,
@@ -381,12 +383,14 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const roadsInstX = new THREE.InstancedMesh(boxGeo, asphaltMat, roadMatsX.length);
   roadMatsX.forEach((m, i) => roadsInstX.setMatrixAt(i, m));
   roadsInstX.receiveShadow = true;
+  roadsInstX.frustumCulled = false;
   roadsInstX.instanceMatrix.needsUpdate = true;
   worldGroup.add(roadsInstX);
 
   const roadsInstZ = new THREE.InstancedMesh(boxGeo, asphaltZMat, roadMatsZ.length);
   roadMatsZ.forEach((m, i) => roadsInstZ.setMatrixAt(i, m));
   roadsInstZ.receiveShadow = true;
+  roadsInstZ.frustumCulled = false;
   roadsInstZ.instanceMatrix.needsUpdate = true;
   worldGroup.add(roadsInstZ);
 
@@ -453,6 +457,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     matsArr.forEach((m, i) => inst.setMatrixAt(i, m));
     inst.castShadow = cast && !isLowEnd;
     inst.receiveShadow = recv;
+    inst.frustumCulled = false;
     inst.instanceMatrix.needsUpdate = true;
     worldGroup.add(inst);
     return inst;
@@ -873,6 +878,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const plotGeo = new THREE.BoxGeometry(CITY.PLOT_W - 1.2, 0.05, CITY.PLOT_D - 1.2);
   const emptyPlotsInst = new THREE.InstancedMesh(plotGeo, emptyPlotMat, layout.plots.length);
   emptyPlotsInst.receiveShadow = true;
+  emptyPlotsInst.frustumCulled = false;
   const plotIndexToId = [];
   const basePlotMatrices = [];
   const cOdd = new THREE.Color(0x90db65);
