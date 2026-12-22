@@ -954,11 +954,40 @@ export function createDrivableCar(options = {}) {
   diffuser.position.set(0, 0.6, -2.84);
   bodyRoot.add(diffuser);
 
+  const nitroFlames = [];
+  const nitroOuterMat = new THREE.MeshBasicMaterial({
+    color: 0xff7b1a,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const nitroCoreMat = new THREE.MeshBasicMaterial({
+    color: 0x38e4ff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
   for (const sx of [-0.72, 0.72]) {
     const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 12), chromeMat);
     pipe.rotation.x = Math.PI / 2;
     pipe.position.set(sx, 0.58, -3.02);
     bodyRoot.add(pipe);
+
+    // Twin glowing afterburner flame cones (hidden until Shift/Boost active!)
+    const fGroup = new THREE.Group();
+    fGroup.position.set(sx, 0.58, -3.2);
+    fGroup.visible = false;
+    const outerCone = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.95, 10), nitroOuterMat);
+    outerCone.rotation.x = -Math.PI / 2;
+    outerCone.position.z = -0.45;
+    const innerCone = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.58, 8), nitroCoreMat);
+    innerCone.rotation.x = -Math.PI / 2;
+    innerCone.position.z = -0.28;
+    fGroup.add(outerCone, innerCone);
+    bodyRoot.add(fGroup);
+    nitroFlames.push(fGroup);
   }
 
   for (const [wx, wz] of [[-1.32, 1.8], [1.32, 1.8], [-1.32, -1.8], [1.32, -1.8]]) {
@@ -1091,6 +1120,16 @@ export function createDrivableCar(options = {}) {
     setSuspension(rollRad = 0, pitchRad = 0) {
       chassisRoll.rotation.z = rollRad;
       chassisRoll.rotation.x = pitchRad;
+    },
+    setNitro(active, elapsed = 0) {
+      for (let i = 0; i < nitroFlames.length; i++) {
+        const fg = nitroFlames[i];
+        fg.visible = Boolean(active);
+        if (active) {
+          const flick = 0.78 + Math.sin(elapsed * 42 + i * 2.1) * 0.34;
+          fg.scale.set(0.9 + flick * 0.18, 0.9 + flick * 0.18, flick * 1.25);
+        }
+      }
     },
   };
 }
@@ -1267,6 +1306,28 @@ export class ConfettiSystem {
     });
   }
 
+  driftSmoke(x, y, z, vx = 0, vz = 0) {
+    if (this.particles.length >= this.maxParticles) return;
+    if (!this.exhaustMatCache) this.exhaustMatCache = new Map();
+    const color = 0xf1f5f9;
+    if (!this.exhaustMatCache.has(color)) {
+      this.exhaustMatCache.set(color, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.44 }));
+    }
+    const mesh = new THREE.Mesh(icosaGeo, this.exhaustMatCache.get(color));
+    mesh.scale.setScalar(0.46 + Math.random() * 0.24);
+    mesh.position.set(x, y, z);
+    this.scene.add(mesh);
+    this.particles.push({
+      mesh,
+      vx: vx * 0.18 + (Math.random() - 0.5) * 2.2,
+      vy: 1.6 + Math.random() * 1.5,
+      vz: vz * 0.18 + (Math.random() - 0.5) * 2.2,
+      life: 0.72 + Math.random() * 0.34,
+      age: 0,
+      isSmoke: true,
+    });
+  }
+
   update(dt) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -1304,5 +1365,50 @@ export class ConfettiSystem {
     if (this.exhaustMatCache) {
       for (const m of this.exhaustMatCache.values()) m.dispose();
     }
+  }
+}
+
+// ============================================================================
+// RING-BUFFERED TIRE SKIDMARK SYSTEM (1 InstancedMesh draw call, zero GC!)
+// ============================================================================
+export class SkidmarkSystem {
+  constructor(scene, maxMarks = 180) {
+    this.scene = scene;
+    this.maxMarks = maxMarks;
+    this.cursor = 0;
+    const geo = new THREE.PlaneGeometry(0.46, 1.35);
+    geo.rotateX(-Math.PI / 2);
+    this.mat = new THREE.MeshBasicMaterial({
+      color: 0x11151a,
+      transparent: true,
+      opacity: 0.54,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    this.inst = new THREE.InstancedMesh(geo, this.mat, maxMarks);
+    this.inst.frustumCulled = false;
+    this.zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < maxMarks; i++) this.inst.setMatrixAt(i, this.zero);
+    this.inst.instanceMatrix.needsUpdate = true;
+    this.dummy = new THREE.Object3D();
+    this.scene.add(this.inst);
+  }
+
+  addMark(x, y, z, yaw, len = 1.35) {
+    this.dummy.position.set(x, y + 0.035, z);
+    this.dummy.rotation.set(0, yaw, 0);
+    this.dummy.scale.set(1, 1, Math.max(0.6, len / 1.35));
+    this.dummy.updateMatrix();
+    this.inst.setMatrixAt(this.cursor, this.dummy.matrix);
+    this.cursor = (this.cursor + 1) % this.maxMarks;
+    this.inst.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose() {
+    this.scene.remove(this.inst);
+    this.inst.geometry.dispose();
+    this.mat.dispose();
   }
 }

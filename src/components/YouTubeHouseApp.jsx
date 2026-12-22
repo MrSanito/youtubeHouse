@@ -579,7 +579,7 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
             {mode === 'heli'
               ? 'WASD / Arrows Fly · E / Space Up · Q / Shift Down · Drag to Look'
               : inCar
-              ? 'WASD / Arrows Drive · C Inside View · E Exit Car · H Horn · Drag to Look'
+              ? 'WASD Drive · Shift Nitro Boost · Space Drift · C Inside · E Exit · H Horn'
               : 'WASD / Arrows Move · Shift Sprint · Space Jump · E Car · Drag to Look'}
           </div>
 

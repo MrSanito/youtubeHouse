@@ -12,6 +12,7 @@ import { buildResidentHouse, createBuildingMaterials, disposeBatchedGroup } from
 import { buildCityWorld } from './world';
 import {
   ConfettiSystem,
+  SkidmarkSystem,
   createDrivableCar,
   createHelicopter,
   createPlayerAvatar,
@@ -68,6 +69,8 @@ export class CityEngine {
     this.carPrevSpeed = 0;
     this.carRollSmooth = 0;
     this.carPitchSmooth = 0;
+    this.carDriftAngle = 0;
+    this.lastSkidTick = 0;
     this.heliPos = new THREE.Vector3(0, 62, 110);
     this.heliYaw = Math.PI;
     this.heliSpeed = 0;
@@ -228,7 +231,8 @@ export class CityEngine {
     this.heli.group.visible = false;
     this.scene.add(this.heli.group);
 
-    this.confetti = new ConfettiSystem(this.scene, this.isLowEnd ? 64 : 140);
+    this.confetti = new ConfettiSystem(this.scene, this.isLowEnd ? 84 : 180);
+    this.skidmarks = new SkidmarkSystem(this.scene, this.isLowEnd ? 110 : 200);
     this.labels = new LabelsOverlay(
       labelsContainer,
       (id) => {
@@ -498,6 +502,12 @@ export class CityEngine {
     this.playerVelX = 0;
     this.playerVelZ = 0;
     this.droneVel.set(0, 0, 0);
+    if (this.camera.fov !== 50) {
+      this.camera.fov = 50;
+      this.camera.updateProjectionMatrix();
+    }
+    this.car.setNitro?.(false, this.elapsed);
+    this.carDriftAngle = 0;
     this.applyCameraClip();
     soundFX.playMode();
 
@@ -1078,50 +1088,94 @@ export class CityEngine {
         ? this.virtualInput.turn
         : keyTurn;
 
-      // Smooth steering input ramp (no snapping into East/West turns!)
+      // Smooth steering ramp + LIVE Shift Nitro Boost + Space Handbrake Drift!
       this.carSteerSmooth += (targetTurn - this.carSteerSmooth) * Math.min(1, dt * 9.5);
-      const maxFwd = 38 * boostMult;
-      const accel = 46 * boostMult;
+      const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.sprint;
+      const handbrake = this.keys.has('Space');
+      const isNitro = this.boostTimer > 0 || (shiftHeld && f > 0.1);
+      const maxFwd = isNitro ? 62 : 38;
+      const accel = isNitro ? 82 : 46;
+
       this.carPrevSpeed = this.carSpeed;
-      if (f > 0) this.carSpeed = Math.min(maxFwd * Math.max(0.35, f), this.carSpeed + accel * f * dt);
-      else if (f < 0) this.carSpeed = Math.max(-16 * Math.abs(f), this.carSpeed + accel * 0.9 * f * dt);
-      else this.carSpeed *= Math.pow(0.24, dt);
+      if (handbrake) {
+        this.carSpeed *= Math.pow(0.18, dt);
+      } else if (f > 0) {
+        this.carSpeed = Math.min(maxFwd * Math.max(0.35, f), this.carSpeed + accel * f * dt);
+      } else if (f < 0) {
+        this.carSpeed = Math.max(-18 * Math.abs(f), this.carSpeed + accel * 0.9 * f * dt);
+      } else {
+        this.carSpeed *= Math.pow(0.24, dt);
+      }
+
+      const isDrifting =
+        Math.abs(this.carSpeed) > 12 &&
+        (handbrake || (Math.abs(this.carSteerSmooth) > 0.5 && (isNitro || Math.abs(this.carSpeed) > 22)));
 
       if (Math.abs(this.carSpeed) > 0.4) {
         const steerSign = this.carSpeed >= 0 ? 1 : -1;
-        this.carYaw += this.carSteerSmooth * steerSign * 2.15 * Math.min(1, Math.abs(this.carSpeed) / 10) * dt;
+        const driftYawBonus = isDrifting ? 1.38 : 1.0;
+        this.carYaw += this.carSteerSmooth * steerSign * 2.15 * driftYawBonus * Math.min(1, Math.abs(this.carSpeed) / 10) * dt;
       }
+
+      // Smooth arcade tail-out drift slip angle!
+      const targetSlip = isDrifting ? -this.carSteerSmooth * 0.22 : 0;
+      this.carDriftAngle += (targetSlip - this.carDriftAngle) * Math.min(1, dt * 7.5);
 
       this.carPos.x += Math.sin(this.carYaw) * this.carSpeed * dt;
       this.carPos.z += Math.cos(this.carYaw) * this.carSpeed * dt;
       this.resolveCollisions(this.carPos, 2.25, true);
       this.carPos.y = this.getActiveGroundY(this.carPos.x, this.carPos.z);
 
+      const visualYaw = this.carYaw + this.carDriftAngle;
       this.car.group.position.copy(this.carPos);
-      this.car.group.rotation.y = this.carYaw;
+      this.car.group.rotation.y = visualYaw;
       this.car.setSteerAngle?.(this.carSteerSmooth * 0.42);
+      this.car.setNitro?.(isNitro, this.elapsed);
+
+      // Realistic dynamic FOV speed kick during Shift / Turbo boost!
+      const desiredFov = isNitro ? 61 : Math.abs(this.carSpeed) > 26 ? 54 : 50;
+      if (Math.abs(this.camera.fov - desiredFov) > 0.1) {
+        this.camera.fov += (desiredFov - this.camera.fov) * Math.min(1, dt * 6);
+        this.camera.updateProjectionMatrix();
+      }
 
       // Realistic suspension body roll on cornering & squat/dive on accel/brake!
       const accelDelta = (this.carSpeed - this.carPrevSpeed) / Math.max(0.008, dt);
-      const targetRoll = -this.carSteerSmooth * Math.min(1, Math.abs(this.carSpeed) / 28) * 0.055;
-      const targetPitch = Math.max(-0.045, Math.min(0.045, -accelDelta * 0.0009));
+      const targetRoll = -this.carSteerSmooth * Math.min(1, Math.abs(this.carSpeed) / 24) * (isDrifting ? 0.085 : 0.055);
+      const targetPitch = Math.max(-0.055, Math.min(0.055, -accelDelta * 0.001));
       this.carRollSmooth += (targetRoll - this.carRollSmooth) * Math.min(1, dt * 8);
       this.carPitchSmooth += (targetPitch - this.carPitchSmooth) * Math.min(1, dt * 8);
       this.car.setSuspension?.(this.carRollSmooth, this.carPitchSmooth);
 
       for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.4;
 
-      // Twin exhaust puffs & tire dust when accelerating fast or boosting!
-      if ((Math.abs(this.carSpeed) > 16 || this.boostTimer > 0) && this.elapsed - this.lastExhaustTick > (this.boostTimer > 0 ? 0.045 : 0.09)) {
+      // Tire drift rubber skidmarks + billowing smoke plumes off BOTH rear tires!
+      if (isDrifting && this.elapsed - this.lastSkidTick > 0.028) {
+        this.lastSkidTick = this.elapsed;
+        const rBackX = this.carPos.x - Math.sin(visualYaw) * 1.8;
+        const rBackZ = this.carPos.z - Math.cos(visualYaw) * 1.8;
+        const rSideX = Math.cos(visualYaw) * 1.42;
+        const rSideZ = -Math.sin(visualYaw) * 1.42;
+        const vx = Math.sin(this.carYaw) * this.carSpeed;
+        const vz = Math.cos(this.carYaw) * this.carSpeed;
+        this.skidmarks.addMark(rBackX + rSideX, this.carPos.y, rBackZ + rSideZ, visualYaw, 1.5);
+        this.skidmarks.addMark(rBackX - rSideX, this.carPos.y, rBackZ - rSideZ, visualYaw, 1.5);
+        this.confetti.driftSmoke(rBackX + rSideX, this.carPos.y + 0.28, rBackZ + rSideZ, -vx, -vz);
+        this.confetti.driftSmoke(rBackX - rSideX, this.carPos.y + 0.28, rBackZ - rSideZ, -vx, -vz);
+      }
+
+      // Twin exhaust puffs & bright nitro ember trail when boosting or speeding!
+      if ((Math.abs(this.carSpeed) > 16 || isNitro) && this.elapsed - this.lastExhaustTick > (isNitro ? 0.036 : 0.09)) {
         this.lastExhaustTick = this.elapsed;
-        const rx = this.carPos.x - Math.sin(this.carYaw) * 3.1;
-        const rz = this.carPos.z - Math.cos(this.carYaw) * 3.1;
-        const sideX = Math.cos(this.carYaw) * 0.72;
-        const sideZ = -Math.sin(this.carYaw) * 0.72;
-        const col = this.boostTimer > 0 ? 0xffb36b : 0xdde5ed;
-        this.confetti.exhaust(rx + sideX, this.carPos.y + 0.58, rz + sideZ, col);
-        if (this.boostTimer > 0) {
-          this.confetti.exhaust(rx - sideX, this.carPos.y + 0.58, rz - sideZ, 0xffe066);
+        const rx = this.carPos.x - Math.sin(visualYaw) * 3.15;
+        const rz = this.carPos.z - Math.cos(visualYaw) * 3.15;
+        const sideX = Math.cos(visualYaw) * 0.72;
+        const sideZ = -Math.sin(visualYaw) * 0.72;
+        if (isNitro) {
+          this.confetti.exhaust(rx + sideX, this.carPos.y + 0.58, rz + sideZ, 0x38e4ff);
+          this.confetti.exhaust(rx - sideX, this.carPos.y + 0.58, rz - sideZ, 0xff8c2b);
+        } else {
+          this.confetti.exhaust(rx + sideX, this.carPos.y + 0.58, rz + sideZ, 0xdde5ed);
         }
       }
 
@@ -1455,6 +1509,7 @@ export class CityEngine {
     this.controls.dispose();
     this.labels.dispose();
     this.confetti.dispose();
+    this.skidmarks.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

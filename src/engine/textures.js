@@ -130,29 +130,55 @@ export function createStoneWallTexture() {
 export function createWaterShimmerTexture() {
   const { c, ctx } = makeCanvas(256);
   const rand = prng(909);
-  ctx.fillStyle = '#1ea6fa';
+  // Natural depth gradient across river width (V axis): shallow turquoise edges -> deep sapphire-teal center!
+  const depthGrad = ctx.createLinearGradient(0, 0, 0, 256);
+  depthGrad.addColorStop(0.0, '#5fd6ee');
+  depthGrad.addColorStop(0.14, '#24afe8');
+  depthGrad.addColorStop(0.5, '#0c78be');
+  depthGrad.addColorStop(0.86, '#24afe8');
+  depthGrad.addColorStop(1.0, '#5fd6ee');
+  ctx.fillStyle = depthGrad;
   ctx.fillRect(0, 0, 256, 256);
-  // Layered cyan caustic streaks flowing along X
-  for (let i = 0; i < 65; i++) {
+
+  // Rich layered flowing caustic cells & current ribbons along X
+  for (let i = 0; i < 95; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
-    const w = 22 + rand() * 48;
-    const h = 4 + rand() * 8;
-    const grad = ctx.createRadialGradient(x, y, 0, x, y, w * 0.6);
-    grad.addColorStop(0, rand() > 0.35 ? 'rgba(195, 240, 255, 0.34)' : 'rgba(14, 116, 198, 0.3)');
-    grad.addColorStop(1, 'rgba(30, 166, 250, 0)');
+    const w = 18 + rand() * 54;
+    const h = 3 + rand() * 9;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, w * 0.58);
+    grad.addColorStop(0, rand() > 0.36 ? 'rgba(205, 246, 255, 0.36)' : 'rgba(6, 74, 138, 0.28)');
+    grad.addColorStop(1, 'rgba(24, 148, 224, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.ellipse(x, y, w * 0.6, h, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y, w * 0.58, h, (rand() - 0.5) * 0.14, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Subtle sandy bank edge fade along V edges (y=0 & y=256)
+  // Soft frothy whitewater edge foam right along both banks
   for (const edge of [0, 256]) {
-    const bg = ctx.createLinearGradient(0, edge, 0, edge === 0 ? 28 : 228);
-    bg.addColorStop(0, 'rgba(130, 224, 248, 0.42)');
-    bg.addColorStop(1, 'rgba(30, 166, 250, 0)');
+    const bg = ctx.createLinearGradient(0, edge, 0, edge === 0 ? 18 : 238);
+    bg.addColorStop(0, 'rgba(235, 251, 255, 0.72)');
+    bg.addColorStop(0.5, 'rgba(155, 232, 252, 0.28)');
+    bg.addColorStop(1, 'rgba(95, 214, 238, 0)');
     ctx.fillStyle = bg;
-    ctx.fillRect(0, edge === 0 ? 0 : 228, 256, 28);
+    ctx.fillRect(0, edge === 0 ? 0 : 238, 256, 18);
+  }
+  return finalizeTex(c, 1, 1, true);
+}
+
+export function createWaterSheenTexture() {
+  const { c, ctx } = makeCanvas(256);
+  const rand = prng(404);
+  ctx.clearRect(0, 0, 256, 256);
+  // Crisp sunlit specular wave crests & rippling diamond streaks
+  for (let i = 0; i < 110; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const w = 14 + rand() * 38;
+    ctx.fillStyle = rand() > 0.4 ? 'rgba(255, 255, 255, 0.28)' : 'rgba(176, 240, 255, 0.2)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, w * 0.5, 1.4 + rand() * 2.2, (rand() - 0.5) * 0.18, 0, Math.PI * 2);
+    ctx.fill();
   }
   return finalizeTex(c, 1, 1, true);
 }

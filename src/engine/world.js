@@ -19,6 +19,7 @@ import {
   createSkyDome,
   createSoftShadowTexture,
   createStoneWallTexture,
+  createWaterSheenTexture,
   createWaterShimmerTexture,
 } from './textures';
 
@@ -148,6 +149,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const grassTex = createGrassTexture();
   const stoneWallTex = createStoneWallTexture();
   const waterTex = createWaterShimmerTexture();
+  const waterSheenTex = createWaterSheenTexture();
   const softShadowTex = createSoftShadowTexture();
 
   // Shared materials (with polygonOffset where needed so layers are 100% Z-fight-free at any zoom!)
@@ -194,10 +196,20 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const riverMat = new THREE.MeshStandardMaterial({
     map: waterTex,
     color: 0xffffff,
-    emissive: 0x0b73c9,
-    emissiveIntensity: 0.2,
+    emissive: 0x09609e,
+    emissiveIntensity: 0.24,
     roughness: 0.14,
-    metalness: 0.26,
+    metalness: 0.28,
+    side: THREE.DoubleSide,
+  });
+  const riverSheenMat = new THREE.MeshBasicMaterial({
+    map: waterSheenTex,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     side: THREE.DoubleSide,
   });
   const softShadowMat = new THREE.MeshBasicMaterial({
@@ -211,6 +223,15 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     transparent: true,
     opacity: 0.65,
     roughness: 0.35,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const shoreFoamMat = new THREE.MeshBasicMaterial({
+    color: 0xeefbff,
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -391,6 +412,68 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   riverMesh.updateMatrix();
   riverMesh.matrixAutoUpdate = false;
   worldGroup.add(riverMesh);
+
+  // Secondary translucent counter-scrolling water specular sheen layer!
+  const riverSheenMesh = new THREE.Mesh(makeRibbonGeo(riverPts, CITY.RIVER_HALF_W - 0.15, 0.028), riverSheenMat);
+  riverSheenMesh.updateMatrix();
+  riverSheenMesh.matrixAutoUpdate = false;
+  worldGroup.add(riverSheenMesh);
+
+  // Sunlight diamond water glints twinkling across the river bends (1 draw call!)
+  const glintCount = isLowEnd ? 32 : 58;
+  const glintMat = new THREE.MeshBasicMaterial({
+    color: 0xfffff2,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const glintInst = new THREE.InstancedMesh(boxGeo, glintMat, glintCount);
+  glintInst.frustumCulled = false;
+  const glints = [];
+  for (let i = 0; i < glintCount; i++) {
+    glints.push({
+      x: -1700 + rand() * 3400,
+      zOff: (rand() - 0.5) * (CITY.RIVER_HALF_W * 1.45),
+      phase: rand() * Math.PI * 2,
+      speed: 2.8 + rand() * 3.5,
+    });
+  }
+  worldGroup.add(glintInst);
+
+  // Organic river boulders & reed tufts dotting the outer curved sandy banks (outside city walls!)
+  const boulderMat = new THREE.MeshStandardMaterial({ color: 0x848b92, roughness: 0.88, flatShading: true });
+  const reedMat = new THREE.MeshStandardMaterial({ color: 0x4b9442, roughness: 0.85, flatShading: true });
+  const boulderMats = [];
+  const reedMats = [];
+  for (let i = 0; i < (isLowEnd ? 40 : 72); i++) {
+    const sideX = i % 2 === 0 ? 1 : -1;
+    const bx = sideX * (layout.maxX + 35 + rand() * 1450);
+    const sideZ = rand() > 0.5 ? 1 : -1;
+    const bz = layout.getRiverCenterZ(bx) + sideZ * (CITY.RIVER_HALF_W + 1.8 + rand() * 3.2);
+    dummy.position.set(bx, 0.16, bz);
+    dummy.rotation.set(rand() * 0.4, rand() * Math.PI, rand() * 0.4);
+    dummy.scale.set(0.9 + rand() * 1.9, 0.45 + rand() * 0.75, 0.8 + rand() * 1.6);
+    dummy.updateMatrix();
+    boulderMats.push(dummy.matrix.clone());
+
+    dummy.position.set(bx + (rand() - 0.5) * 2.5, 0.75, bz + sideZ * 0.6);
+    dummy.rotation.set(0, rand() * Math.PI, (rand() - 0.5) * 0.25);
+    dummy.scale.set(0.28, 1.4 + rand() * 1.2, 0.28);
+    dummy.updateMatrix();
+    reedMats.push(dummy.matrix.clone());
+  }
+  const boulderInst = new THREE.InstancedMesh(icosaGeo, boulderMat, boulderMats.length);
+  boulderMats.forEach((m, i) => boulderInst.setMatrixAt(i, m));
+  boulderInst.frustumCulled = false;
+  boulderInst.updateMatrix();
+  boulderInst.matrixAutoUpdate = false;
+  const reedInst = new THREE.InstancedMesh(cylGeo, reedMat, reedMats.length);
+  reedMats.forEach((m, i) => reedInst.setMatrixAt(i, m));
+  reedInst.frustumCulled = false;
+  reedInst.updateMatrix();
+  reedInst.matrixAutoUpdate = false;
+  worldGroup.add(boulderInst, reedInst);
 
   // Instanced curved embankment quay walls following S-curves smoothly!
   const quayMats = [];
@@ -1297,8 +1380,10 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const boatCanopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
   const boatHullInst = new THREE.InstancedMesh(boxGeo, boatHullMat, boatCount);
   const boatCanopyInst = new THREE.InstancedMesh(boxGeo, boatCanopyMat, boatCount);
+  const boatWakeInst = new THREE.InstancedMesh(boxGeo, shoreFoamMat, boatCount * 2);
   boatHullInst.frustumCulled = false;
   boatCanopyInst.frustumCulled = false;
+  boatWakeInst.frustumCulled = false;
   const boats = [];
   const canopyColors = [0xff5a45, 0xfbbf24, 0x0ea5e9, 0x10b981, 0xf8fafc];
   for (let i = 0; i < boatCount; i++) {
@@ -1312,7 +1397,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     });
   }
   if (boatCanopyInst.instanceColor) boatCanopyInst.instanceColor.needsUpdate = true;
-  worldGroup.add(boatHullInst, boatCanopyInst);
+  worldGroup.add(boatWakeInst, boatHullInst, boatCanopyInst);
 
   // 11c. Soaring white birds circling lazily above the river & sacred landmarks (1 InstancedMesh!)
   const birdCount = isLowEnd ? 14 : 24;
@@ -1540,10 +1625,25 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       ramMandir.flamesInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Scroll flowing river caustic texture seamlessly along the curvy river!
+    // Scroll dual-layer flowing river caustic & specular sheen textures seamlessly along S-curves!
     waterTex.offset.x = (elapsed * 0.045) % 1;
+    waterSheenTex.offset.x = (elapsed * 0.072) % 1;
+    waterSheenTex.offset.y = Math.sin(elapsed * 0.35) * 0.08;
+    shoreFoamMat.opacity = 0.44 + Math.sin(elapsed * 2.4) * 0.14;
 
-    // Update drifting wooden riverboats gently bobbing down S-curves!
+    // Twinkling sunlight diamond glints dancing across the water surface!
+    for (let i = 0; i < glints.length; i++) {
+      const g = glints[i];
+      const pulse = Math.max(0, Math.sin(elapsed * g.speed + g.phase) - 0.35) * 1.45;
+      const rz = layout.getRiverCenterZ(g.x);
+      vPos.set(g.x, 0.055, rz + g.zOff);
+      vScale.set(pulse * 2.2, 0.04, pulse * 0.85);
+      mTemp.compose(vPos, idQ, vScale);
+      glintInst.setMatrixAt(i, mTemp);
+    }
+    glintInst.instanceMatrix.needsUpdate = true;
+
+    // Update drifting wooden riverboats + soft V-shaped foam wakes!
     for (let i = 0; i < boats.length; i++) {
       const b = boats[i];
       b.x += b.dir * b.speed * dt;
@@ -1563,7 +1663,21 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       vScale.set(2.4, 0.82, 1.55);
       mTemp.compose(vPos, qTemp, vScale);
       boatCanopyInst.setMatrixAt(i, mTemp);
+
+      // Trailing twin white V-wake foam arms behind each moving boat
+      for (let wi = 0; wi < 2; wi++) {
+        const s = wi === 0 ? -1 : 1;
+        euler.set(0, yaw + s * 0.28, 0);
+        qTemp.setFromEuler(euler);
+        const tailX = b.x - Math.cos(yaw) * 4.4 - Math.sin(yaw) * s * 0.9;
+        const tailZ = rz + b.zOff + Math.sin(yaw) * 4.4 - Math.cos(yaw) * s * 0.9;
+        vPos.set(tailX, 0.05, tailZ);
+        vScale.set(4.8, 0.03, 0.36);
+        mTemp.compose(vPos, qTemp, vScale);
+        boatWakeInst.setMatrixAt(i * 2 + wi, mTemp);
+      }
     }
+    boatWakeInst.instanceMatrix.needsUpdate = true;
     boatHullInst.instanceMatrix.needsUpdate = true;
     boatCanopyInst.instanceMatrix.needsUpdate = true;
 
