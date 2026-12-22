@@ -440,7 +440,8 @@ function createRearDeckShape() {
   return s;
 }
 
-export function createDrivableCar() {
+export function createDrivableCar(options = {}) {
+  const isLowEnd = Boolean(options.isLowEnd);
   const group = new THREE.Group();
   const chassisRoll = new THREE.Group(); // Pitches/rolls on suspension while tires stay flat!
   chassisRoll.position.y = 0.56;
@@ -465,28 +466,48 @@ export function createDrivableCar() {
   const caliperMat = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.35, metalness: 0.3 });
   const redTrimMat = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.38 });
   const cupMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
-  // Genuinely crystal-clear automotive glass — see seats, dash, wheel & driver inside!
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc9e8ff,
-    roughness: 0.05,
-    metalness: 0.08,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    transparent: true,
-    opacity: 0.22,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const roofGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x99cff5,
-    roughness: 0.06,
-    metalness: 0.12,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.28,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  // Genuinely crystal-clear automotive glass — lightweight shader on low-end GPUs!
+  const glassMat = isLowEnd
+    ? new THREE.MeshStandardMaterial({
+        color: 0xc9e8ff,
+        roughness: 0.08,
+        metalness: 0.16,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0xc9e8ff,
+        roughness: 0.05,
+        metalness: 0.08,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+  const roofGlassMat = isLowEnd
+    ? new THREE.MeshStandardMaterial({
+        color: 0x99cff5,
+        roughness: 0.08,
+        metalness: 0.18,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x99cff5,
+        roughness: 0.06,
+        metalness: 0.12,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
   const headMat = new THREE.MeshStandardMaterial({
     color: 0xfefce8,
     emissive: 0xfff3c4,

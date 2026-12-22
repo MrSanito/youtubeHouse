@@ -130,6 +130,8 @@ async function readAllResidents(redis) {
 
 async function touchMeta(redis, updatedAt = new Date().toISOString()) {
   await redis.hset(KEY_META, 'version', '1', 'updatedAt', updatedAt);
+  // Invalidate cached snapshot immediately on any write
+  globalThis.__ytHouseCache = null;
   return updatedAt;
 }
 
@@ -150,17 +152,40 @@ export async function getRedisHealth() {
 export async function listResidents() {
   const redis = getRedisClient();
   const t0 = Date.now();
-  const [residents, updatedAt] = await Promise.all([
-    readAllResidents(redis),
-    redis.hget(KEY_META, 'updatedAt'),
-  ]);
+  const remoteUpdatedAt = (await redis.hget(KEY_META, 'updatedAt')) || '';
+  const cached = globalThis.__ytHouseCache;
+
+  // Fast path: 15-byte meta check avoids transferring full HGETALL over Redis Cloud on unchanged reads!
+  if (cached && cached.url === process.env.REDIS_URL && cached.updatedAt === remoteUpdatedAt && remoteUpdatedAt !== '') {
+    return {
+      residents: cached.residents,
+      stats: cached.stats,
+      updatedAt: cached.updatedAt || null,
+      storage: 'redis',
+      cached: true,
+      pingMs: Date.now() - t0,
+    };
+  }
+
+  const residents = await readAllResidents(redis);
+  const stats = computeStats(residents);
   const pingMs = Date.now() - t0;
+
+  if (remoteUpdatedAt !== '') {
+    globalThis.__ytHouseCache = {
+      url: process.env.REDIS_URL,
+      updatedAt: remoteUpdatedAt,
+      residents,
+      stats,
+    };
+  }
 
   return {
     residents,
-    stats: computeStats(residents),
-    updatedAt: updatedAt || null,
+    stats,
+    updatedAt: remoteUpdatedAt || null,
     storage: 'redis',
+    cached: false,
     pingMs,
   };
 }
@@ -446,6 +471,7 @@ export async function bulkUpsertResidents(rawText) {
     pipeline.hset(KEY_RESIDENTS, dirtyMap);
     pipeline.hset(KEY_META, 'version', '1', 'updatedAt', nowIso);
     await pipeline.exec();
+    globalThis.__ytHouseCache = null;
   }
 
   return {
@@ -471,6 +497,7 @@ export async function replaceWithSeed() {
   if (seeded.length) pipeline.hset(KEY_RESIDENTS, payload);
   pipeline.hset(KEY_META, 'version', '1', 'updatedAt', nowIso);
   await pipeline.exec();
+  globalThis.__ytHouseCache = null;
 
   return {
     residents: seeded,
@@ -486,6 +513,7 @@ export async function clearAllResidents() {
   pipeline.del(KEY_RESIDENTS);
   pipeline.hset(KEY_META, 'version', '1', 'updatedAt', nowIso);
   await pipeline.exec();
+  globalThis.__ytHouseCache = null;
 
   return {
     residents: [],
@@ -540,6 +568,7 @@ export async function importResidents(items) {
   if (list.length) pipeline.hset(KEY_RESIDENTS, payload);
   pipeline.hset(KEY_META, 'version', '1', 'updatedAt', nowIso);
   await pipeline.exec();
+  globalThis.__ytHouseCache = null;
 
   return {
     residents: list,

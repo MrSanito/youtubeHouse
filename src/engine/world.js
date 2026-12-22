@@ -199,6 +199,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.6;
   ground.receiveShadow = true;
+  ground.updateMatrix();
+  ground.matrixAutoUpdate = false;
   worldGroup.add(ground);
 
   // 1b. Radiant Sky Sun (visible disc + golden corona + delicate rays, follows camera horizon!)
@@ -288,10 +290,14 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
 
   const bankMesh = new THREE.Mesh(makeRibbonGeo(riverPts, CITY.RIVER_HALF_W + 4.8, -0.18), bankMat);
   bankMesh.receiveShadow = true;
+  bankMesh.updateMatrix();
+  bankMesh.matrixAutoUpdate = false;
   worldGroup.add(bankMesh);
 
   const riverMesh = new THREE.Mesh(makeRibbonGeo(riverPts, CITY.RIVER_HALF_W, -0.02), riverMat);
   riverMesh.receiveShadow = true;
+  riverMesh.updateMatrix();
+  riverMesh.matrixAutoUpdate = false;
   worldGroup.add(riverMesh);
 
   // Instanced curved embankment quay walls following S-curves smoothly!
@@ -322,6 +328,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   quayInst.receiveShadow = true;
   quayInst.frustumCulled = false;
   quayInst.instanceMatrix.needsUpdate = true;
+  quayInst.updateMatrix();
+  quayInst.matrixAutoUpdate = false;
   worldGroup.add(quayInst);
 
   // Instanced animated river ripples (1 draw call!)
@@ -405,6 +413,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   roadsInstX.receiveShadow = true;
   roadsInstX.frustumCulled = false;
   roadsInstX.instanceMatrix.needsUpdate = true;
+  roadsInstX.updateMatrix();
+  roadsInstX.matrixAutoUpdate = false;
   worldGroup.add(roadsInstX);
 
   const roadsInstZ = new THREE.InstancedMesh(boxGeo, asphaltZMat, roadMatsZ.length);
@@ -412,6 +422,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   roadsInstZ.receiveShadow = true;
   roadsInstZ.frustumCulled = false;
   roadsInstZ.instanceMatrix.needsUpdate = true;
+  roadsInstZ.updateMatrix();
+  roadsInstZ.matrixAutoUpdate = false;
   worldGroup.add(roadsInstZ);
 
   // 4. Bridges batched via InstancedMesh (decks, rails, posts, cables, arches!)
@@ -479,6 +491,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     inst.receiveShadow = recv;
     inst.frustumCulled = false;
     inst.instanceMatrix.needsUpdate = true;
+    inst.updateMatrix();
+    inst.matrixAutoUpdate = false;
     worldGroup.add(inst);
     return inst;
   }
@@ -901,6 +915,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const emptyPlotsInst = new THREE.InstancedMesh(plotGeo, emptyPlotMat, layout.plots.length);
   emptyPlotsInst.receiveShadow = true;
   emptyPlotsInst.frustumCulled = false;
+  emptyPlotsInst.updateMatrix();
+  emptyPlotsInst.matrixAutoUpdate = false;
   const plotIndexToId = [];
   const basePlotMatrices = [];
   const cOdd = new THREE.Color(0x90db65);
@@ -1234,13 +1250,16 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const WHEEL_COORDS = [[-1.06, 1.25], [1.06, 1.25], [-1.06, -1.25], [1.06, -1.25]];
   let lastCloudTick = -1;
   let lastRippleTick = -1;
+  let lastFlameTick = -1;
+  let lastTrafficTick = -1;
+  let lastPeopleTick = -1;
 
-  function updateAmbient(dt, elapsed, playerHazardPos = null) {
+  function updateAmbient(dt, elapsed, playerHazardPos = null, isAerial = false) {
     if (plazaMonument) {
       plazaMonument.rotation.y += dt * 0.75;
       plazaMonument.position.y = 7.6 + Math.sin(elapsed * 2.1) * 0.35;
     }
-    // Gently swing golden temple bells, wave saffron flags & flicker sanctum diya flames!
+    // Gently swing golden temple bells, wave saffron flags & flicker sanctum diya flames (20 Hz!)
     for (let bi = 0; bi < ramMandir.bells.length; bi++) {
       ramMandir.bells[bi].rotation.z = Math.sin(elapsed * 2.1 + bi * 1.1) * 0.14;
     }
@@ -1249,7 +1268,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
         ramMandir.flags[fi].cloth.rotation.y = Math.sin(elapsed * 3.4 + fi * 0.9) * 0.22;
       }
     }
-    if (ramMandir.flamesInst && ramMandir.flames) {
+    if (ramMandir.flamesInst && ramMandir.flames && (lastFlameTick < 0 || elapsed - lastFlameTick >= 0.05)) {
+      lastFlameTick = elapsed;
       for (let li = 0; li < ramMandir.flames.length; li++) {
         const fl = ramMandir.flames[li];
         const flicker = 0.88 + Math.sin(elapsed * 12 + fl.phase) * 0.18;
@@ -1313,7 +1333,10 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       rippleInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Update instanced traffic
+    // Always advance traffic positions for accurate collision, upload GPU buffers at 30 Hz in Aerial!
+    const uploadTraffic = lastTrafficTick < 0 || !isAerial || elapsed - lastTrafficTick >= 0.033;
+    if (uploadTraffic) lastTrafficTick = elapsed;
+
     for (let i = 0; i < traffic.length; i++) {
       const t = traffic[i];
       let targetSpeed = t.speed;
@@ -1342,6 +1365,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
         t.y = Math.abs(t.pos - layout.getRiverCenterZ(t.roadCenter)) < CITY.RIVER_HALF_W + 7 ? 0.31 : 0.1;
         t.yaw = t.dir > 0 ? 0 : Math.PI;
       }
+
+      if (!uploadTraffic) continue;
 
       euler.set(0, t.yaw, 0);
       qTemp.setFromEuler(euler);
@@ -1381,13 +1406,19 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
         carLightInst.setMatrixAt(i * 2 + h, mPart.premultiply(mTemp));
       }
     }
-    carBodyInst.instanceMatrix.needsUpdate = true;
-    carBumperInst.instanceMatrix.needsUpdate = true;
-    carCabInst.instanceMatrix.needsUpdate = true;
-    carWheelInst.instanceMatrix.needsUpdate = true;
-    carLightInst.instanceMatrix.needsUpdate = true;
+    if (uploadTraffic) {
+      carBodyInst.instanceMatrix.needsUpdate = true;
+      carBumperInst.instanceMatrix.needsUpdate = true;
+      carCabInst.instanceMatrix.needsUpdate = true;
+      carWheelInst.instanceMatrix.needsUpdate = true;
+      carLightInst.instanceMatrix.needsUpdate = true;
+    }
 
-    // Update instanced articulated people (5 buffer uploads, zero GC allocations!)
+    // Update instanced articulated people (20 Hz in Aerial, 30 Hz in Explore — cuts GPU uploads by 50–67%!)
+    const peopleInterval = isAerial ? 0.05 : 0.033;
+    const uploadPeople = lastPeopleTick < 0 || elapsed - lastPeopleTick >= peopleInterval;
+    if (uploadPeople) lastPeopleTick = elapsed;
+
     for (let i = 0; i < people.length; i++) {
       const p = people[i];
       let x = 0;
@@ -1436,6 +1467,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
         else { x = b.xMin + pad; z = b.zMin + pad + p.t * (b.d - pad * 2); vz = p.dir; }
       }
 
+      if (!uploadPeople) continue;
+
       const swing = Math.sin(elapsed * 8.2 + p.phase) * 0.56;
       const bob = Math.abs(Math.sin(elapsed * 8.2 + p.phase)) * 0.08;
       const yaw = Math.abs(vx) > 0.0001 || Math.abs(vz) > 0.0001 ? Math.atan2(vx, vz) : 0;
@@ -1475,11 +1508,13 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       mPart.compose(vPos.set(0.46, 1.34, Math.sin(swing * 0.72) * 0.18), negArmQ, vScale.set(0.2, 0.72, 0.22));
       pArmInst.setMatrixAt(i * 2 + 1, mPart.premultiply(mTemp));
     }
-    pTorsoInst.instanceMatrix.needsUpdate = true;
-    pHeadInst.instanceMatrix.needsUpdate = true;
-    pCapInst.instanceMatrix.needsUpdate = true;
-    pLegInst.instanceMatrix.needsUpdate = true;
-    pArmInst.instanceMatrix.needsUpdate = true;
+    if (uploadPeople) {
+      pTorsoInst.instanceMatrix.needsUpdate = true;
+      pHeadInst.instanceMatrix.needsUpdate = true;
+      pCapInst.instanceMatrix.needsUpdate = true;
+      pLegInst.instanceMatrix.needsUpdate = true;
+      pArmInst.instanceMatrix.needsUpdate = true;
+    }
   }
 
   const zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);

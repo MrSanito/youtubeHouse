@@ -115,15 +115,19 @@ export class LabelsOverlay {
     const camPos = camera.position;
     const isAerial = mode === 'aerial';
     const maxDist = isAerial ? 380 : 120;
+    const maxDistSq = maxDist * maxDist;
     const minVisibleLabels = isAerial ? this.maxLabels : Math.min(16, this.maxLabels);
 
     const candidates = [];
     for (const [id, entry] of this.items.entries()) {
       const { plot, yTop, resident, el } = entry;
-      const dist = camPos.distanceTo(this.tempVec.set(plot.x, yTop, plot.z));
+      const dx = camPos.x - plot.x;
+      const dy = camPos.y - yTop;
+      const dz = camPos.z - plot.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
       const isSelected = id === selectedId;
 
-      if (!isSelected && dist > maxDist) {
+      if (!isSelected && distSq > maxDistSq) {
         if (entry.visible) {
           el.style.display = 'none';
           entry.visible = false;
@@ -150,6 +154,7 @@ export class LabelsOverlay {
         continue;
       }
 
+      const dist = Math.sqrt(distSq);
       const lvl = Math.min(5, Math.max(1, resident.level || resident.comments || 1));
       const priority = (isSelected ? 10000 : 0) + lvl * 120 - dist;
       candidates.push({ entry, sx, sy, dist, priority, isSelected });

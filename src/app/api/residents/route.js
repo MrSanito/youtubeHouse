@@ -5,10 +5,20 @@ import { unauthorizedResponse, validateAdminRequest } from '@/lib/auth';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(req) {
   try {
     const data = await listResidents();
-    return NextResponse.json({ ok: true, ...data });
+    const etag = `W/"${data.updatedAt || 'empty'}_${data.stats?.houses || 0}"`;
+    if (req.headers.get('if-none-match') === etag) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: { ETag: etag, 'Cache-Control': 'no-cache' },
+      });
+    }
+    return NextResponse.json(
+      { ok: true, ...data },
+      { headers: { ETag: etag, 'Cache-Control': 'no-cache' } }
+    );
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to load residents' },
