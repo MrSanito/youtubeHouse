@@ -42,7 +42,9 @@ export class CityEngine {
     this.houseMeshes = new Map();
     this.heightMap = new Map();
     this.popAnims = new Map();
-    this.colliders = [];
+    this.houseColliders = [];
+    this.allColliders = [];
+    this.camShake = 0;
 
     this.selectedId = null;
     this.mode = 'aerial'; // 'aerial' | 'explore' | 'heli'
@@ -234,8 +236,7 @@ export class CityEngine {
     this.residents = residents;
     const aliveIds = new Set();
     const occupiedPlots = new Set();
-    const plaza = this.layout.centerPlaza;
-    const nextColliders = [{ x: plaza.cx, z: plaza.cz, r: 9.0, isCircle: true }];
+    const nextHouseColliders = [];
 
     for (const r of residents) {
       const plot = this.layout.plotMap.get(r.plotId);
@@ -268,11 +269,12 @@ export class CityEngine {
       }
 
       const mesh = this.houseMeshes.get(r.id);
-      nextColliders.push({
+      nextHouseColliders.push({
         x: plot.x,
         z: plot.z,
         halfW: mesh.userData.colliderW || 4.8,
         halfD: mesh.userData.colliderD || 4.4,
+        roofY: mesh.userData.roofY || 10,
       });
     }
 
@@ -285,7 +287,8 @@ export class CityEngine {
       }
     }
 
-    this.colliders = nextColliders;
+    this.houseColliders = nextHouseColliders;
+    this.allColliders = [...this.world.worldColliders, ...nextHouseColliders];
     this.world.syncEmptyPlots(occupiedPlots);
     this.labels.sync(residents, this.layout.plotMap, this.heightMap);
     this.updateSelectionRing();
@@ -495,51 +498,116 @@ export class CityEngine {
     };
   }
 
-  resolveCollisions(pos, radius) {
-    // Keep player/car inside the city perimeter boundary wall!
-    const bx = this.layout.maxX + 2;
-    const bz = this.layout.maxZ + 2;
-    pos.x = Math.max(-bx, Math.min(bx, pos.x));
-    pos.z = Math.max(-bz, Math.min(bz, pos.z));
+  // Comprehensive 3-pass collision solver: perimeter wall, middle river, bridge railings,
+  // plazas, park gazebos/ponds, streetlamps, houses (L1-L5), AND live moving traffic cars!
+  resolveCollisions(pos, radius, isCar = false) {
+    let hitStrength = 0;
+    let hitX = pos.x;
+    let hitZ = pos.z;
 
-    // Prevent crossing the central river except across any of the 16 bridges!
-    const rz = this.layout.getRiverCenterZ(pos.x);
-    if (Math.abs(pos.z - rz) < CITY.RIVER_HALF_W + 0.8) {
-      const onBridge = this.layout.roadsX.some(
-        (road) => Math.abs(pos.x - road.center) < road.width / 2 - 0.5
-      );
-      if (!onBridge) {
-        pos.z = pos.z >= rz ? rz + CITY.RIVER_HALF_W + 0.8 : rz - CITY.RIVER_HALF_W - 0.8;
+    for (let pass = 0; pass < 3; pass++) {
+      // 1. Solid outer city boundary walls
+      const bx = this.layout.maxX + 3.6 - radius;
+      const bz = this.layout.maxZ + 3.6 - radius;
+      if (pos.x < -bx) { pos.x = -bx; hitStrength = Math.max(hitStrength, 0.7); }
+      if (pos.x > bx) { pos.x = bx; hitStrength = Math.max(hitStrength, 0.7); }
+      if (pos.z < -bz) { pos.z = -bz; hitStrength = Math.max(hitStrength, 0.7); }
+      if (pos.z > bz) { pos.z = bz; hitStrength = Math.max(hitStrength, 0.7); }
+
+      // 2. River & solid bridge side-parapet railings
+      const rz = this.layout.getRiverCenterZ(pos.x);
+      if (Math.abs(pos.z - rz) < CITY.RIVER_HALF_W + radius + 0.4) {
+        const bridge = this.layout.bridges.find(
+          (br) => Math.abs(pos.x - br.x) < br.width / 2 + 1.0
+        );
+        if (!bridge) {
+          pos.z = pos.z >= rz
+            ? rz + CITY.RIVER_HALF_W + radius + 0.4
+            : rz - CITY.RIVER_HALF_W - radius - 0.4;
+          hitStrength = Math.max(hitStrength, 0.8);
+        } else {
+          // Keep vehicle/player safely inside bridge railings
+          const maxSide = bridge.width / 2 - 0.65 - radius * 0.5;
+          if (pos.x < bridge.x - maxSide) {
+            pos.x = bridge.x - maxSide;
+            hitStrength = Math.max(hitStrength, 0.5);
+          } else if (pos.x > bridge.x + maxSide) {
+            pos.x = bridge.x + maxSide;
+            hitStrength = Math.max(hitStrength, 0.5);
+          }
+        }
+      }
+
+      // 3. Static world & house colliders (fountain, pavilion, ponds, gazebos, lamps, L1-L5 houses)
+      const list = this.allColliders.length ? this.allColliders : this.world.worldColliders;
+      for (const c of list) {
+        if (c.isCircle) {
+          const dx = pos.x - c.x;
+          const dz = pos.z - c.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = c.r + radius;
+          if (dist < minDist && dist > 0.001) {
+            pos.x = c.x + (dx / dist) * minDist;
+            pos.z = c.z + (dz / dist) * minDist;
+            hitStrength = Math.max(hitStrength, 0.85);
+            hitX = pos.x - (dx / dist) * radius;
+            hitZ = pos.z - (dz / dist) * radius;
+          }
+        } else {
+          const dx = pos.x - c.x;
+          const dz = pos.z - c.z;
+          const px = c.halfW + radius - Math.abs(dx);
+          const pz = c.halfD + radius - Math.abs(dz);
+          if (px > 0 && pz > 0) {
+            if (px < pz) pos.x += dx >= 0 ? px : -px;
+            else pos.z += dz >= 0 ? pz : -pz;
+            hitStrength = Math.max(hitStrength, 0.9);
+            hitX = pos.x;
+            hitZ = pos.z;
+          }
+        }
+      }
+
+      // 4. Live moving traffic car collision bump & slide
+      if (pass === 0) {
+        for (const car of this.world.traffic) {
+          const dx = pos.x - car.x;
+          const dz = pos.z - car.z;
+          const minDist = car.radius + radius;
+          const dist = Math.hypot(dx, dz);
+          if (dist < minDist && dist > 0.001) {
+            pos.x = car.x + (dx / dist) * minDist;
+            pos.z = car.z + (dz / dist) * minDist;
+            hitStrength = 1.0;
+            hitX = (pos.x + car.x) / 2;
+            hitZ = (pos.z + car.z) / 2;
+            car.curSpeed = 0;
+          }
+        }
       }
     }
 
-    for (const c of this.colliders) {
-      if (c.isCircle) {
-        const dx = pos.x - c.x;
-        const dz = pos.z - c.z;
-        const dist = Math.hypot(dx, dz);
-        const minDist = c.r + radius;
-        if (dist < minDist && dist > 0.001) {
-          pos.x = c.x + (dx / dist) * minDist;
-          pos.z = c.z + (dz / dist) * minDist;
-        }
-      } else {
-        const dx = pos.x - c.x;
-        const dz = pos.z - c.z;
-        const px = c.halfW + radius - Math.abs(dx);
-        const pz = c.halfD + radius - Math.abs(dz);
-        if (px > 0 && pz > 0) {
-          if (px < pz) pos.x += dx >= 0 ? px : -px;
-          else pos.z += dz >= 0 ? pz : -pz;
-        }
-      }
+    if (hitStrength > 0.4 && isCar && Math.abs(this.carSpeed) > 10) {
+      soundFX.playBump();
+      this.confetti.sparks(hitX, 1.3, hitZ, hitStrength >= 1 ? 0xffe066 : 0xe2e8f0, 9);
+      this.camShake = Math.min(0.65, this.camShake + Math.abs(this.carSpeed) * 0.014);
+      this.carSpeed *= 0.35;
+    } else if (hitStrength > 0.6 && isCar && Math.abs(this.carSpeed) > 3) {
+      this.carSpeed *= 0.6;
     }
   }
 
   getActiveGroundY(x, z) {
     const rz = this.layout.getRiverCenterZ(x);
-    if (Math.abs(z - rz) < CITY.RIVER_HALF_W + 8) return 0.3;
-    return 0.14;
+    if (Math.abs(z - rz) < CITY.RIVER_HALF_W + 7.5) return 0.31; // Bridge deck
+    for (const b of this.layout.blocks) {
+      if (b.type === 'river') continue;
+      if (x >= b.xMin && x <= b.xMax && z >= b.zMin && z <= b.zMax) {
+        if (b.type === 'plaza' || b.type === 'north_plaza') return 0.38;
+        return 0.22; // Sidewalk / block lawn
+      }
+    }
+    return 0.14; // Road asphalt
   }
 
   bindEvents() {
@@ -738,7 +806,7 @@ export class CityEngine {
 
       this.carPos.x += Math.sin(this.carYaw) * this.carSpeed * dt;
       this.carPos.z += Math.cos(this.carYaw) * this.carSpeed * dt;
-      this.resolveCollisions(this.carPos, 2.2);
+      this.resolveCollisions(this.carPos, 2.25, true);
       this.carPos.y = this.getActiveGroundY(this.carPos.x, this.carPos.z);
 
       this.car.group.position.copy(this.carPos);
@@ -757,6 +825,11 @@ export class CityEngine {
         this.carPos.z - Math.cos(camYaw) * camDist
       );
       this.camera.position.lerp(targetPos, Math.min(1, dt * 7.5));
+      if (this.camShake > 0.01) {
+        this.camera.position.x += (Math.random() - 0.5) * this.camShake;
+        this.camera.position.y += (Math.random() - 0.5) * this.camShake * 0.6;
+        this.camShake *= Math.pow(0.015, dt);
+      }
       this.camera.lookAt(this.carPos.x, this.carPos.y + 2.0, this.carPos.z);
     } else {
       const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.85 : 1.0;
@@ -814,7 +887,17 @@ export class CityEngine {
 
     this.heliPos.x += Math.sin(this.heliYaw) * f * speed * dt;
     this.heliPos.z += Math.cos(this.heliYaw) * f * speed * dt;
-    this.heliPos.y = Math.max(12, Math.min(260, this.heliPos.y + up * 40 * dt));
+    // Keep helicopter safely above skyscrapers & rooftops below!
+    let floorY = 12;
+    for (const c of this.houseColliders) {
+      if (
+        Math.abs(this.heliPos.x - c.x) < c.halfW + 6 &&
+        Math.abs(this.heliPos.z - c.z) < c.halfD + 6
+      ) {
+        floorY = Math.max(floorY, (c.roofY || 12) + 6);
+      }
+    }
+    this.heliPos.y = Math.max(floorY, Math.min(260, this.heliPos.y + up * 40 * dt));
 
     const limitX = this.layout.maxX + 260;
     const limitZ = this.layout.maxZ + 260;
@@ -856,12 +939,13 @@ export class CityEngine {
 
     this.mats.windowDay.emissiveIntensity = this.nightFactor * 1.45;
     this.mats.windowSky.emissiveIntensity = this.nightFactor * 0.85;
-    this.mats.crownGlowMat.emissiveIntensity = 0.2 + this.nightFactor * 1.6;
+    this.mats.porchLampMat.emissiveIntensity = 0.18 + this.nightFactor * 1.85;
+    this.mats.crownGlowMat.emissiveIntensity = 0.25 + this.nightFactor * 1.6;
     this.mats.beaconMat.emissiveIntensity = 0.35 + (Math.sin(this.elapsed * 5.2) * 0.5 + 0.5) * (0.9 + this.nightFactor * 1.8);
     this.world.setNightIntensity(this.nightFactor);
     this.car.setNight(this.nightFactor);
 
-    this.world.updateAmbient(dt, this.elapsed);
+    this.world.updateAmbient(dt, this.elapsed, this.mode === 'explore' ? (this.inCar ? this.carPos : this.playerPos) : null);
     this.confetti.update(dt);
 
     for (const [id, anim] of this.popAnims.entries()) {

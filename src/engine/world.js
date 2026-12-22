@@ -1,18 +1,19 @@
 // Massive 15x15 low-poly empty city world:
-// - Endless 14,000 x 14,000 green plains stretching seamlessly till eternity into misty horizon fog
-// - Crisp walled/hedged city perimeter boundary around all house blocks (with grand avenue openings)
-// - Wide bold turquoise river cutting right through the middle row (z = 0) with stone embankments
-//   & 16 bridges (twin red arch bridges framing the central waterfront plazas)
-// - Instanced sidewalks & 1,600 clickable empty plots (ultra-fast single draw calls)
-// - 34 multi-layered billowy fluffy cumulus clouds
-// - 54 ambient moving cars + 220 articulated walking people roaming plazas, riverfront, parks & streets!
+// - Endless 14,000 x 14,000 green plains blending seamlessly into misty horizon fog
+// - Crisp walled/hedged city perimeter boundary around all house blocks
+// - Wide bold turquoise middle river (z = 0) with stone embankments & 16 bridges
+//   with arches + vertical suspender cables
+// - Curved-arm streetlamps, instanced sidewalks & 1,600 clickable empty plots
+// - 38 multi-layered billowy fluffy cumulus clouds
+// - 54 upgraded vehicles (sedans, SUVs, vans) with collision & player yield logic
+// - 220 properly articulated walking people roaming plazas, riverfront, bridges, parks & streets!
 
 import * as THREE from 'three';
 import { CITY } from '@/lib/cityLayout';
 import { buildCentralPlaza, buildNorthRiverPlaza, buildParkBlock } from './buildings';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 7);
+const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
 const icosaGeo = new THREE.IcosahedronGeometry(1, 0);
 const cloudPuffGeo = new THREE.SphereGeometry(1, 14, 10);
 
@@ -40,7 +41,6 @@ function createFluffyCloud(rand, topMat, underMat) {
     m.position.set(t * spreadX + (rand() - 0.5) * 8, -1.2 + (rand() - 0.5) * 1.1, (rand() - 0.5) * spreadZ);
     g.add(m);
   }
-
   const topCount = 6 + Math.floor(rand() * 5);
   for (let i = 0; i < topCount; i++) {
     const distNorm = Math.abs(i / (topCount - 1) - 0.5) * 2;
@@ -58,7 +58,6 @@ function createFluffyCloud(rand, topMat, underMat) {
     );
     g.add(m);
   }
-
   for (let i = 0; i < 3; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const m = new THREE.Mesh(cloudPuffGeo, topMat);
@@ -75,38 +74,38 @@ export function buildCityWorld(scene, layout, mats) {
   scene.add(worldGroup);
 
   const rand = mulberry32(20261224);
+  const worldColliders = [];
 
   const groundMat = new THREE.MeshStandardMaterial({ color: 0x95de68, roughness: 0.96, flatShading: true });
   const grassEdgeMat = new THREE.MeshStandardMaterial({ color: 0x87d15b, roughness: 0.96, flatShading: true });
-  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3e454d, roughness: 0.92, flatShading: true });
+  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3c434b, roughness: 0.92, flatShading: true });
   const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.88, flatShading: true });
   const yellowDashMat = new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.72 });
   const whiteLineMat = new THREE.MeshStandardMaterial({ color: 0xf5f7f8, roughness: 0.75 });
 
-  // Vivid bold middle river materials
   const riverMat = new THREE.MeshStandardMaterial({
-    color: 0x26a6f5,
+    color: 0x24a5f5,
     emissive: 0x0e67b8,
     emissiveIntensity: 0.14,
     roughness: 0.16,
-    metalness: 0.18,
+    metalness: 0.2,
     flatShading: true,
   });
   const riverFoamMat = new THREE.MeshStandardMaterial({
     color: 0xe3f6ff,
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.6,
     roughness: 0.35,
   });
   const bankMat = new THREE.MeshStandardMaterial({ color: 0xdfd89e, roughness: 0.94, flatShading: true });
   const quayMat = new THREE.MeshStandardMaterial({ color: 0xedf1f4, roughness: 0.82, flatShading: true });
   const bridgeMat = new THREE.MeshStandardMaterial({ color: 0xd3d9de, roughness: 0.82, flatShading: true });
-  const archMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, flatShading: true });
-  const archRedMat = new THREE.MeshStandardMaterial({ color: 0xff4e3a, roughness: 0.4, flatShading: true });
+  const archMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42, flatShading: true });
+  const archRedMat = new THREE.MeshStandardMaterial({ color: 0xff4e3a, roughness: 0.38, flatShading: true });
+  const cableMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4, metalness: 0.5 });
 
-  // Perimeter city boundary wall materials
   const wallBaseMat = new THREE.MeshStandardMaterial({ color: 0xf5f3ee, roughness: 0.84, flatShading: true });
-  const wallCapMat = new THREE.MeshStandardMaterial({ color: 0xff5a45, roughness: 0.62, flatShading: true });
+  const wallCapMat = new THREE.MeshStandardMaterial({ color: 0xff5a45, roughness: 0.6, flatShading: true });
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd8dee4, roughness: 0.8, flatShading: true });
 
   const hillMat1 = new THREE.MeshStandardMaterial({ color: 0x7cc859, roughness: 0.96, flatShading: true });
@@ -131,26 +130,22 @@ export function buildCityWorld(scene, layout, mats) {
     opacity: 0.92,
   });
 
-  const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x2c333b, roughness: 0.7, metalness: 0.35 });
+  const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x2a3139, roughness: 0.68, metalness: 0.4 });
   const lampBulbMat = new THREE.MeshStandardMaterial({
     color: 0xfff3c4,
     emissive: 0xffd166,
-    emissiveIntensity: 0.12,
-    roughness: 0.25,
+    emissiveIntensity: 0.14,
+    roughness: 0.22,
   });
-  const emptyPlotMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.95,
-    flatShading: true,
-  });
+  const emptyPlotMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
 
-  // 1. ENDLESS GREEN GROUND TILL ETERNITY (14,000 x 14,000 blending smoothly into horizon fog!)
+  // 1. Endless ground plane (14,000 x 14,000)
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(CITY.WORLD_SIZE, CITY.WORLD_SIZE), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   worldGroup.add(ground);
 
-  // 2. WIDE BOLD RIVER RIGHT IN THE MIDDLE (extends ±6,500 units seamlessly till eternity!)
+  // 2. Wide bold middle river extending ±6,500 units till eternity
   const riverSegments = 140;
   const rxMin = -6500;
   const rxMax = 6500;
@@ -172,10 +167,8 @@ export function buildCityWorld(scene, layout, mats) {
       const len = Math.hypot(tx, tz) || 1;
       const nx = -tz / len;
       const nz = tx / len;
-
       positions.push(p.x + nx * halfWidth, yLevel, p.z + nz * halfWidth);
       positions.push(p.x - nx * halfWidth, yLevel, p.z - nz * halfWidth);
-
       if (i < pts.length - 1) {
         const a = i * 2;
         indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
@@ -196,23 +189,19 @@ export function buildCityWorld(scene, layout, mats) {
   riverMesh.receiveShadow = true;
   worldGroup.add(riverMesh);
 
-  // Crisp stone embankment quay walls flanking both sides of the river inside city blocks
-  const quayGroup = new THREE.Group();
   for (const b of layout.blocks) {
     if (b.type !== 'river') continue;
     const rcz = layout.getRiverCenterZ(b.cx);
     for (const side of [-1, 1]) {
       const qz = rcz + side * (CITY.RIVER_HALF_W + 1.0);
       const curb = new THREE.Mesh(boxGeo, quayMat);
-      curb.scale.set(b.w + 0.4, 0.55, 1.5);
-      curb.position.set(b.cx, 0.28, qz);
+      curb.scale.set(b.w + 0.4, 0.58, 1.6);
+      curb.position.set(b.cx, 0.29, qz);
       curb.receiveShadow = true;
-      quayGroup.add(curb);
+      worldGroup.add(curb);
     }
   }
-  worldGroup.add(quayGroup);
 
-  // Animated shimmering foam streaks drifting along the middle river
   const ripples = [];
   for (let i = 0; i < 64; i++) {
     const m = new THREE.Mesh(boxGeo, riverFoamMat);
@@ -240,8 +229,9 @@ export function buildCityWorld(scene, layout, mats) {
     worldGroup.add(m);
   }
 
-  // 4. Bridges across the middle river on all 16 N-S roads
-  const archGeo = new THREE.TorusGeometry(CITY.RIVER_HALF_W + 2.8, 0.78, 6, 20, Math.PI);
+  // 4. Bridges with arches AND crisp vertical suspender cables!
+  const archR = CITY.RIVER_HALF_W + 2.8;
+  const archGeo = new THREE.TorusGeometry(archR, 0.78, 7, 24, Math.PI);
   for (const b of layout.bridges) {
     const deck = new THREE.Mesh(boxGeo, asphaltMat);
     deck.scale.set(b.width, 0.24, b.length);
@@ -252,7 +242,7 @@ export function buildCityWorld(scene, layout, mats) {
     for (const side of [-1, 1]) {
       const rx = b.x + side * (b.width / 2 + 0.55);
       const rail = new THREE.Mesh(boxGeo, bridgeMat);
-      rail.scale.set(1.2, 1.5, b.length + 0.8);
+      rail.scale.set(1.25, 1.5, b.length + 0.8);
       rail.position.set(rx, 0.85, b.z);
       rail.castShadow = true;
       rail.receiveShadow = true;
@@ -260,25 +250,39 @@ export function buildCityWorld(scene, layout, mats) {
 
       for (const end of [-1, 1]) {
         const post = new THREE.Mesh(boxGeo, mats.trimWhite);
-        post.scale.set(1.6, 2.1, 1.6);
-        post.position.set(rx, 1.15, b.z + end * (b.length / 2));
+        post.scale.set(1.65, 2.2, 1.65);
+        post.position.set(rx, 1.18, b.z + end * (b.length / 2));
         post.castShadow = true;
         worldGroup.add(post);
       }
 
       if (b.isAvenue) {
         const isCenterBridge = b.index === 6 || b.index === 9;
+        const yScale = isCenterBridge ? 0.74 : 0.54;
         const arch = new THREE.Mesh(archGeo, isCenterBridge ? archRedMat : archMat);
         arch.rotation.y = Math.PI / 2;
         arch.position.set(rx, 0.95, b.z);
-        arch.scale.set(1, isCenterBridge ? 0.72 : 0.54, 1);
+        arch.scale.set(1, yScale, 1);
         arch.castShadow = true;
         worldGroup.add(arch);
+
+        // Vertical steel suspender cables from arch down to bridge parapet
+        const cables = 7;
+        for (let ci = 1; ci <= cables; ci++) {
+          const theta = (ci / (cables + 1)) * Math.PI;
+          const cz = b.z + Math.cos(theta) * archR;
+          const h = Math.sin(theta) * archR * yScale;
+          if (h < 1.2) continue;
+          const cab = new THREE.Mesh(boxGeo, cableMat);
+          cab.scale.set(0.16, h, 0.16);
+          cab.position.set(rx, 0.95 + h / 2, cz);
+          worldGroup.add(cab);
+        }
       }
     }
   }
 
-  // 5. Crisp CITY PERIMETER BOUNDARY WALL around outside of the houses (endless plains beyond!)
+  // 5. Outer city perimeter boundary wall
   const boundaryPad = 5.5;
   const bxMin = layout.minX - boundaryPad;
   const bxMax = layout.maxX + boundaryPad;
@@ -302,24 +306,21 @@ export function buildCityWorld(scene, layout, mats) {
     dummy.updateMatrix();
     capMats.push(dummy.matrix.clone());
 
-    // Pillars spaced nicely along the segment
     const isX = lenX >= lenZ;
     const len = isX ? lenX : lenZ;
     const steps = Math.max(1, Math.round(len / 32));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps - 0.5;
       dummy.position.set(isX ? cx + t * len : cx, 1.9, isX ? cz : cz + t * len);
-      dummy.scale.set(2.0, 3.8, 2.0);
+      dummy.scale.set(2.05, 3.85, 2.05);
       dummy.updateMatrix();
       pillarMats.push(dummy.matrix.clone());
     }
   }
 
-  // North & South city boundary walls (clean uninterrupted frame along outer boulevard!)
   addWallSegment(0, bzMin, bxMax - bxMin, 1.25);
   addWallSegment(0, bzMax, bxMax - bxMin, 1.25);
 
-  // West & East city boundary walls (open cleanly where the central river flows out to eternity!)
   const riverGapHalf = CITY.RIVER_HALF_W + 4.8;
   const northEdgeLen = -riverGapHalf - bzMin;
   const southEdgeLen = bzMax - riverGapHalf;
@@ -346,7 +347,6 @@ export function buildCityWorld(scene, layout, mats) {
   pillarMats.forEach((m, i) => pillarInst.setMatrixAt(i, m));
   pillarInst.castShadow = true;
   pillarInst.instanceMatrix.needsUpdate = true;
-
   worldGroup.add(wallInst, capInst, pillarInst);
 
   // 6. Instanced Yellow Lane Dashes & White Crosswalks
@@ -374,7 +374,6 @@ export function buildCityWorld(scene, layout, mats) {
       }
     }
   }
-
   for (const rx of layout.roadsX) {
     for (const br of layout.zAxis.blockRanges) {
       for (let z = br.min + 4; z < br.max - 2.5; z += 8.5) {
@@ -397,7 +396,6 @@ export function buildCityWorld(scene, layout, mats) {
       }
     }
   }
-
   for (const rx of layout.roadsX) {
     for (const rz of layout.roadsZ) {
       const cwX = rx.isAvenue ? 6 : 4;
@@ -439,10 +437,10 @@ export function buildCityWorld(scene, layout, mats) {
   stripeInst.instanceMatrix.needsUpdate = true;
   worldGroup.add(stripeInst);
 
-  // 7. Instanced Sidewalks, Grass Pads, Twin Plazas, Parks, Lamps & Perimeter Trees
+  // 7. Sidewalks, Twin Plazas, Parks, Curved-Arm Streetlamps & Perimeter Trees
   const sidewalkMats = [];
   const resPadMats = [];
-  const lampPositions = [];
+  const lampSpecs = [];
   const trunkMatrices = [];
   const treeMatrices = [];
   let plazaMonument = null;
@@ -462,9 +460,7 @@ export function buildCityWorld(scene, layout, mats) {
   }
 
   for (const b of layout.blocks) {
-    if (b.type === 'river') {
-      continue;
-    }
+    if (b.type === 'river') continue;
 
     dummy.position.set(b.cx, 0.11, b.cz);
     dummy.rotation.set(0, 0, 0);
@@ -476,10 +472,15 @@ export function buildCityWorld(scene, layout, mats) {
       const built = buildCentralPlaza(b, mats);
       worldGroup.add(built.group);
       plazaMonument = built.monument;
+      worldColliders.push(...built.colliders);
     } else if (b.type === 'north_plaza') {
-      worldGroup.add(buildNorthRiverPlaza(b, mats));
+      const built = buildNorthRiverPlaza(b, mats);
+      worldGroup.add(built.group);
+      worldColliders.push(...built.colliders);
     } else if (b.type === 'park') {
-      worldGroup.add(buildParkBlock(b, mats, parkIdx++));
+      const built = buildParkBlock(b, mats, parkIdx++);
+      worldGroup.add(built.group);
+      worldColliders.push(...built.colliders);
     } else {
       dummy.position.set(b.cx, 0.2, b.cz);
       dummy.scale.set(b.w - CITY.SIDEWALK_W * 2, 0.04, b.d - CITY.SIDEWALK_W * 2);
@@ -487,10 +488,13 @@ export function buildCityWorld(scene, layout, mats) {
       resPadMats.push(dummy.matrix.clone());
     }
 
-    lampPositions.push([b.xMin + 1.3, b.zMin + 1.3], [b.xMax - 1.3, b.zMax - 1.3]);
+    // Two opposing curved-arm streetlamps per block + pole collision circles
+    lampSpecs.push({ x: b.xMin + 1.3, z: b.zMin + 1.3, armX: 0, armZ: -1 });
+    lampSpecs.push({ x: b.xMax - 1.3, z: b.zMax - 1.3, armX: 0, armZ: 1 });
+    worldColliders.push({ x: b.xMin + 1.3, z: b.zMin + 1.3, r: 0.45, isCircle: true });
+    worldColliders.push({ x: b.xMax - 1.3, z: b.zMax - 1.3, r: 0.45, isCircle: true });
   }
 
-  // Lush tree line right outside the city boundary wall fading into endless green meadow!
   for (let x = bxMin - 18; x <= bxMax + 18; x += 48) {
     pushTree(x + (rand() - 0.5) * 10, 0, bzMin - 16 - rand() * 8, 1.1 + rand() * 0.55);
     pushTree(x + (rand() - 0.5) * 10, 0, bzMax + 16 + rand() * 8, 1.1 + rand() * 0.55);
@@ -513,25 +517,33 @@ export function buildCityWorld(scene, layout, mats) {
   padInst.instanceMatrix.needsUpdate = true;
   worldGroup.add(padInst);
 
-  const poleInst = new THREE.InstancedMesh(boxGeo, lampPoleMat, lampPositions.length);
-  const bulbInst = new THREE.InstancedMesh(icosaGeo, lampBulbMat, lampPositions.length);
-  lampPositions.forEach(([x, z], i) => {
-    dummy.position.set(x, 2.7, z);
+  // Curved-arm streetlamps (pole + arm + shade + glowing bulb)
+  const poleInst = new THREE.InstancedMesh(boxGeo, lampPoleMat, lampSpecs.length);
+  const armInst = new THREE.InstancedMesh(boxGeo, lampPoleMat, lampSpecs.length);
+  const bulbInst = new THREE.InstancedMesh(icosaGeo, lampBulbMat, lampSpecs.length);
+  lampSpecs.forEach(({ x, z, armZ }, i) => {
+    dummy.position.set(x, 2.85, z);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(0.18, 5.2, 0.18);
+    dummy.scale.set(0.2, 5.4, 0.2);
     dummy.updateMatrix();
     poleInst.setMatrixAt(i, dummy.matrix.clone());
 
-    dummy.position.set(x, 5.35, z);
-    dummy.scale.set(0.4, 0.32, 0.4);
+    dummy.position.set(x, 5.48, z + armZ * 0.85);
+    dummy.scale.set(0.18, 0.16, 1.85);
+    dummy.updateMatrix();
+    armInst.setMatrixAt(i, dummy.matrix.clone());
+
+    dummy.position.set(x, 5.26, z + armZ * 1.55);
+    dummy.scale.set(0.36, 0.26, 0.36);
     dummy.updateMatrix();
     bulbInst.setMatrixAt(i, dummy.matrix.clone());
   });
   poleInst.instanceMatrix.needsUpdate = true;
+  armInst.instanceMatrix.needsUpdate = true;
   bulbInst.instanceMatrix.needsUpdate = true;
-  worldGroup.add(poleInst, bulbInst);
+  worldGroup.add(poleInst, armInst, bulbInst);
 
-  // 8. Instanced Clickable Empty Plots (1,600 plots in ONE draw call)
+  // 8. Instanced Clickable Empty Plots
   const plotGeo = new THREE.BoxGeometry(CITY.PLOT_W - 1.2, 0.05, CITY.PLOT_D - 1.2);
   const emptyPlotsInst = new THREE.InstancedMesh(plotGeo, emptyPlotMat, layout.plots.length);
   emptyPlotsInst.receiveShadow = true;
@@ -550,15 +562,13 @@ export function buildCityWorld(scene, layout, mats) {
     emptyPlotsInst.setMatrixAt(i, mat);
     basePlotMatrices.push(mat);
     plotIndexToId.push(plot.id);
-
-    const tint = plot.isRiverfront ? cRiver : (plot.px + plot.pz) % 2 === 0 ? cOdd : cEven;
-    emptyPlotsInst.setColorAt(i, tint);
+    emptyPlotsInst.setColorAt(i, plot.isRiverfront ? cRiver : (plot.px + plot.pz) % 2 === 0 ? cOdd : cEven);
   });
   emptyPlotsInst.instanceMatrix.needsUpdate = true;
   if (emptyPlotsInst.instanceColor) emptyPlotsInst.instanceColor.needsUpdate = true;
   worldGroup.add(emptyPlotsInst);
 
-  // 9. Distant scattered meadow trees & soft rolling hills across the endless plain
+  // 9. Distant meadow trees & rolling hills
   for (let i = 0; i < 300; i++) {
     const angle = rand() * Math.PI * 2;
     const dist = 760 + rand() * 1450;
@@ -567,7 +577,6 @@ export function buildCityWorld(scene, layout, mats) {
     if (Math.abs(tz - layout.getRiverCenterZ(tx)) < CITY.RIVER_HALF_W + 24) continue;
     pushTree(tx, 0, tz, 1.3 + rand() * 1.35);
   }
-
   const trunkInst = new THREE.InstancedMesh(cylGeo, mats.trunk, trunkMatrices.length);
   const foliageInst = new THREE.InstancedMesh(icosaGeo, mats.foliage1, treeMatrices.length);
   trunkMatrices.forEach((m, i) => trunkInst.setMatrixAt(i, m));
@@ -589,7 +598,7 @@ export function buildCityWorld(scene, layout, mats) {
     worldGroup.add(hill);
   }
 
-  // 10. Fluffy multi-layered cumulus clouds across the sky
+  // 10. Fluffy multi-layered cumulus clouds
   const clouds = [];
   for (let i = 0; i < 38; i++) {
     const cg = createFluffyCloud(rand, cloudTopMat, cloudUnderMat);
@@ -602,38 +611,67 @@ export function buildCityWorld(scene, layout, mats) {
     clouds.push({ group: cg, speed: 2.8 + rand() * 4.5, baseY, phase: rand() * Math.PI * 2 });
   }
 
-  // 11. Ambient low-poly cars (54 cars cruising avenues & crossing bridges!)
+  // 11. Upgraded Ambient Traffic (54 varied sedans, SUVs, and vans with wheels/bumpers/lights!)
   const traffic = [];
-  const trafficColors = [0xff4040, 0xfbbf24, 0x2a8cff, 0x16b877, 0xf97316, 0x8b5cf6, 0xffffff, 0xec4899];
-  const carHeadlightMat = new THREE.MeshStandardMaterial({
-    color: 0xfff8d6,
-    emissive: 0xffe599,
-    emissiveIntensity: 0.15,
-  });
+  const trafficColors = [0xff4040, 0xfbbf24, 0x2a8cff, 0x16b877, 0xf97316, 0x8b5cf6, 0xf8fafc, 0xec4899];
+  const carHeadlightMat = new THREE.MeshStandardMaterial({ color: 0xfff8d6, emissive: 0xffe599, emissiveIntensity: 0.2 });
+  const carTailMat = new THREE.MeshStandardMaterial({ color: 0xff3b30, emissive: 0xff1e1e, emissiveIntensity: 0.3 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.9 });
 
-  function makeMiniCar(hex) {
+  function makeTrafficVehicle(hex, kindIdx) {
     const g = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.45, flatShading: true });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.38, metalness: 0.16, flatShading: true });
+    const isVan = kindIdx % 5 === 0;
+    const isSuv = kindIdx % 3 === 0 && !isVan;
+
+    const len = isVan ? 4.8 : isSuv ? 4.4 : 4.2;
+    const bodyH = isVan ? 1.55 : isSuv ? 1.05 : 0.88;
     const body = new THREE.Mesh(boxGeo, bodyMat);
-    body.scale.set(2.0, 0.9, 4.0);
-    body.position.y = 0.65;
+    body.scale.set(2.1, bodyH, len);
+    body.position.y = 0.35 + bodyH / 2;
     body.castShadow = true;
     g.add(body);
-    const cab = new THREE.Mesh(boxGeo, mats.glassRail);
-    cab.scale.set(1.75, 0.72, 2.0);
-    cab.position.set(0, 1.38, -0.15);
-    g.add(cab);
-    const roof = new THREE.Mesh(boxGeo, bodyMat);
-    roof.scale.set(1.72, 0.14, 1.9);
-    roof.position.set(0, 1.78, -0.15);
-    g.add(roof);
-    const hl1 = new THREE.Mesh(boxGeo, carHeadlightMat);
-    hl1.scale.set(0.36, 0.2, 0.12);
-    hl1.position.set(-0.62, 0.68, 2.02);
-    const hl2 = hl1.clone();
-    hl2.position.x = 0.62;
-    g.add(hl1, hl2);
-    return g;
+
+    const bumper = new THREE.Mesh(boxGeo, mats.steel);
+    bumper.scale.set(2.16, 0.2, len + 0.12);
+    bumper.position.y = 0.44;
+    g.add(bumper);
+
+    if (!isVan) {
+      const cab = new THREE.Mesh(boxGeo, mats.glassRail);
+      cab.scale.set(1.82, isSuv ? 0.85 : 0.7, isSuv ? 2.65 : 2.1);
+      cab.position.set(0, 0.35 + bodyH + (isSuv ? 0.4 : 0.32), isSuv ? -0.25 : -0.18);
+      g.add(cab);
+      const roof = new THREE.Mesh(boxGeo, bodyMat);
+      roof.scale.set(1.84, 0.14, isSuv ? 2.5 : 1.95);
+      roof.position.set(0, 0.35 + bodyH + (isSuv ? 0.85 : 0.7), isSuv ? -0.25 : -0.18);
+      g.add(roof);
+    } else {
+      const ws = new THREE.Mesh(boxGeo, mats.glassRail);
+      ws.scale.set(1.88, 0.7, 0.85);
+      ws.position.set(0, 1.48, 2.02);
+      g.add(ws);
+    }
+
+    for (const [wx, wz] of [[-1.06, 1.25], [1.06, 1.25], [-1.06, -1.25], [1.06, -1.25]]) {
+      const w = new THREE.Mesh(cylGeo, tireMat);
+      w.scale.set(0.42, 0.32, 0.42);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, 0.42, wz);
+      g.add(w);
+    }
+    for (const sx of [-0.66, 0.66]) {
+      const hl = new THREE.Mesh(boxGeo, carHeadlightMat);
+      hl.scale.set(0.4, 0.22, 0.14);
+      hl.position.set(sx, 0.72, len / 2 + 0.03);
+      g.add(hl);
+    }
+    const tl = new THREE.Mesh(boxGeo, carTailMat);
+    tl.scale.set(1.78, 0.18, 0.12);
+    tl.position.set(0, 0.78, -len / 2 - 0.02);
+    g.add(tl);
+
+    return { mesh: g, radius: isVan ? 2.3 : 2.0 };
   }
 
   for (let i = 0; i < 54; i++) {
@@ -641,18 +679,32 @@ export function buildCityWorld(scene, layout, mats) {
     const roadList = isHoriz ? layout.roadsZ : layout.roadsX;
     const road = roadList[(i * 3) % roadList.length];
     const dir = rand() > 0.5 ? 1 : -1;
-    const laneOffset = (road.isAvenue ? 4.8 : 2.8) * dir;
-    const speed = 16 + rand() * 17;
-    const car = makeMiniCar(trafficColors[i % trafficColors.length]);
-    worldGroup.add(car);
+    const laneOffset = (road.isAvenue ? 4.9 : 2.85) * dir;
+    const speed = 15 + rand() * 17;
+    const built = makeTrafficVehicle(trafficColors[i % trafficColors.length], i);
+    worldGroup.add(built.mesh);
 
     const minBound = isHoriz ? layout.minX : layout.minZ;
     const maxBound = isHoriz ? layout.maxX : layout.maxZ;
     const pos = minBound + rand() * (maxBound - minBound);
-    traffic.push({ mesh: car, isHoriz, roadCenter: road.center, laneOffset, dir, pos, speed, minBound, maxBound });
+    traffic.push({
+      mesh: built.mesh,
+      radius: built.radius,
+      x: 0,
+      z: 0,
+      isHoriz,
+      roadCenter: road.center,
+      laneOffset,
+      dir,
+      pos,
+      speed,
+      curSpeed: speed,
+      minBound,
+      maxBound,
+    });
   }
 
-  // 12. 220 ARTICULATED PEOPLE ROAMING EVERYWHERE (Plazas, Riverfront, Bridges, Parks, Sidewalks!)
+  // 12. 220 Properly Articulated Walking People (shoulder/hip pivots!)
   const people = [];
   const shirtHexes = [0xff4e3a, 0x2563eb, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xec4899, 0x06b6d4, 0xf8fafc, 0xf97316, 0x14b8a6];
   const shirtMats = shirtHexes.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 }));
@@ -666,7 +718,6 @@ export function buildCityWorld(scene, layout, mats) {
     const skin = skinMats[(seedIdx * 3) % skinMats.length];
     const pants = pantsMats[(seedIdx * 5) % pantsMats.length];
     const hair = hairMats[(seedIdx * 7) % hairMats.length];
-    const hScale = 1.05 + (seedIdx % 4) * 0.1;
 
     const torso = new THREE.Mesh(boxGeo, shirt);
     torso.scale.set(0.68, 0.9, 0.38);
@@ -683,141 +734,114 @@ export function buildCityWorld(scene, layout, mats) {
     cap.position.set(0, 2.38, -0.02);
     g.add(cap);
 
-    const legL = new THREE.Mesh(boxGeo, pants);
-    legL.scale.set(0.24, 0.78, 0.24);
-    legL.position.set(-0.18, 0.42, 0);
-    const legR = new THREE.Mesh(boxGeo, pants);
-    legR.scale.set(0.24, 0.78, 0.24);
-    legR.position.set(0.18, 0.42, 0);
+    const legL = new THREE.Group();
+    legL.position.set(-0.18, 0.86, 0);
+    const lm = new THREE.Mesh(boxGeo, pants);
+    lm.scale.set(0.24, 0.8, 0.24);
+    lm.position.y = -0.4;
+    legL.add(lm);
+    const legR = legL.clone();
+    legR.position.x = 0.18;
     g.add(legL, legR);
 
-    const armL = new THREE.Mesh(boxGeo, shirt);
-    armL.scale.set(0.2, 0.72, 0.22);
-    armL.position.set(-0.46, 1.32, 0);
-    const armR = new THREE.Mesh(boxGeo, shirt);
-    armR.scale.set(0.2, 0.72, 0.22);
-    armR.position.set(0.46, 1.32, 0);
+    const armL = new THREE.Group();
+    armL.position.set(-0.46, 1.7, 0);
+    const am = new THREE.Mesh(boxGeo, shirt);
+    am.scale.set(0.2, 0.72, 0.22);
+    am.position.y = -0.36;
+    armL.add(am);
+    const armR = armL.clone();
+    armR.position.x = 0.46;
     g.add(armL, armR);
 
-    g.scale.setScalar(hScale);
+    g.scale.setScalar(1.05 + (seedIdx % 4) * 0.1);
     return { g, legL, legR, armL, armR };
   }
 
-  function addWalker(spec, idx) {
-    const p = createPersonMesh(idx);
+  let pIdx = 0;
+  function addWalker(spec) {
+    const p = createPersonMesh(pIdx++);
     worldGroup.add(p.g);
     people.push({ ...p, ...spec, phase: rand() * Math.PI * 2 });
   }
 
-  let pIdx = 0;
-
-  // A) 44 people strolling around the Twin Waterfront Plazas
   const plazas = [layout.centerPlaza, layout.northPlaza].filter(Boolean);
   for (const pz of plazas) {
     for (let i = 0; i < 22; i++) {
-      const rx = 10 + rand() * 14;
-      const rz = 8 + rand() * 6;
-      addWalker(
-        {
-          kind: 'orbit',
-          cx: pz.cx,
-          cz: pz.cz,
-          rx,
-          rz,
-          angle: rand() * Math.PI * 2,
-          speed: (0.28 + rand() * 0.26) * (rand() > 0.5 ? 1 : -1),
-          yBase: 0.34,
-        },
-        pIdx++
-      );
+      addWalker({
+        kind: 'orbit',
+        cx: pz.cx,
+        cz: pz.cz,
+        rx: 11 + rand() * 13,
+        rz: 9 + rand() * 5,
+        angle: rand() * Math.PI * 2,
+        speed: (0.28 + rand() * 0.26) * (rand() > 0.5 ? 1 : -1),
+        yBase: 0.34,
+      });
     }
   }
-
-  // B) 44 people roaming along the middle riverfront promenades & crossing the arched bridges!
   for (let i = 0; i < 44; i++) {
     if (i < 24) {
-      const side = i % 2 === 0 ? -1 : 1;
-      addWalker(
-        {
-          kind: 'riverwalk',
-          side,
-          x: layout.minX + rand() * layout.cityWidth,
-          dir: rand() > 0.5 ? 1 : -1,
-          speed: 5.5 + rand() * 4.5,
-          yBase: 0.22,
-        },
-        pIdx++
-      );
+      addWalker({
+        kind: 'riverwalk',
+        side: i % 2 === 0 ? -1 : 1,
+        x: layout.minX + rand() * layout.cityWidth,
+        dir: rand() > 0.5 ? 1 : -1,
+        speed: 5.5 + rand() * 4.5,
+        yBase: 0.22,
+      });
     } else {
       const bridge = layout.bridges[(i * 3) % layout.bridges.length];
-      const side = i % 2 === 0 ? -1 : 1;
-      addWalker(
-        {
-          kind: 'bridgewalk',
-          x: bridge.x + side * (bridge.width / 2 - 1.2),
-          z: bridge.z + (rand() - 0.5) * bridge.length,
-          minZ: bridge.z - bridge.length / 2 - 2,
-          maxZ: bridge.z + bridge.length / 2 + 2,
-          dir: rand() > 0.5 ? 1 : -1,
-          speed: 4.5 + rand() * 3.5,
-          yBase: 0.32,
-        },
-        pIdx++
-      );
+      addWalker({
+        kind: 'bridgewalk',
+        x: bridge.x + (i % 2 === 0 ? -1 : 1) * (bridge.width / 2 - 1.4),
+        z: bridge.z + (rand() - 0.5) * bridge.length,
+        minZ: bridge.z - bridge.length / 2 - 1.5,
+        maxZ: bridge.z + bridge.length / 2 + 1.5,
+        dir: rand() > 0.5 ? 1 : -1,
+        speed: 4.5 + rand() * 3.5,
+        yBase: 0.32,
+      });
     }
   }
-
-  // C) 48 people roaming the 8 community parks
-  const parkBlocks = layout.blocks.filter((b) => b.type === 'park');
-  for (const pb of parkBlocks) {
+  for (const pb of layout.blocks.filter((b) => b.type === 'park')) {
     for (let i = 0; i < 6; i++) {
-      addWalker(
-        {
-          kind: 'blockloop',
-          block: pb,
-          inset: 6 + rand() * 6,
-          side: i % 4,
-          t: rand(),
-          dir: rand() > 0.5 ? 1 : -1,
-          speed: 0.05 + rand() * 0.05,
-          yBase: 0.28,
-        },
-        pIdx++
-      );
-    }
-  }
-
-  // D) 84 people walking briskly along sidewalks all over the 15x15 city
-  const walkBlocks = layout.blocks.filter((b) => b.type === 'residential');
-  for (let i = 0; i < 84; i++) {
-    const block = walkBlocks[(i * 5) % walkBlocks.length];
-    addWalker(
-      {
+      addWalker({
         kind: 'blockloop',
-        block,
-        inset: 1.25,
+        block: pb,
+        inset: 7 + rand() * 5,
         side: i % 4,
         t: rand(),
         dir: rand() > 0.5 ? 1 : -1,
-        speed: 0.055 + rand() * 0.045,
-        yBase: 0.22,
-      },
-      pIdx++
-    );
+        speed: 0.05 + rand() * 0.05,
+        yBase: 0.28,
+      });
+    }
+  }
+  const resBlocks = layout.blocks.filter((b) => b.type === 'residential');
+  for (let i = 0; i < 84; i++) {
+    addWalker({
+      kind: 'blockloop',
+      block: resBlocks[(i * 5) % resBlocks.length],
+      inset: 1.25,
+      side: i % 4,
+      t: rand(),
+      dir: rand() > 0.5 ? 1 : -1,
+      speed: 0.055 + rand() * 0.045,
+      yBase: 0.22,
+    });
   }
 
-  function updateAmbient(dt, elapsed) {
+  function updateAmbient(dt, elapsed, playerHazardPos = null) {
     if (plazaMonument) {
       plazaMonument.rotation.y += dt * 0.75;
-      plazaMonument.position.y = 6.8 + Math.sin(elapsed * 2.1) * 0.35;
+      plazaMonument.position.y = 7.6 + Math.sin(elapsed * 2.1) * 0.35;
     }
-
     for (const c of clouds) {
       c.group.position.x += c.speed * dt;
       c.group.position.y = c.baseY + Math.sin(elapsed * 0.25 + c.phase) * 2.2;
       if (c.group.position.x > 1650) c.group.position.x = -1650;
     }
-
     for (const rp of ripples) {
       rp.x += rp.speed * dt;
       if (rp.x > 1800) rp.x = -1800;
@@ -826,21 +850,36 @@ export function buildCityWorld(scene, layout, mats) {
     }
 
     for (const t of traffic) {
-      t.pos += t.dir * t.speed * dt;
+      // Softly brake when approaching player car/avatar straight ahead!
+      let targetSpeed = t.speed;
+      if (playerHazardPos) {
+        const dx = playerHazardPos.x - t.x;
+        const dz = playerHazardPos.z - t.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 10.5) {
+          const ahead = t.isHoriz ? dx * t.dir > 0 && Math.abs(dz) < 3.6 : dz * t.dir > 0 && Math.abs(dx) < 3.6;
+          if (ahead) targetSpeed = 0;
+        }
+      }
+      t.curSpeed += (targetSpeed - t.curSpeed) * Math.min(1, dt * 6);
+      t.pos += t.dir * t.curSpeed * dt;
       if (t.dir > 0 && t.pos > t.maxBound) t.pos = t.minBound;
       if (t.dir < 0 && t.pos < t.minBound) t.pos = t.maxBound;
 
       if (t.isHoriz) {
-        t.mesh.position.set(t.pos, 0.1, t.roadCenter + t.laneOffset);
+        t.x = t.pos;
+        t.z = t.roadCenter + t.laneOffset;
+        t.mesh.position.set(t.x, 0.1, t.z);
         t.mesh.rotation.y = t.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       } else {
+        t.x = t.roadCenter - t.laneOffset;
+        t.z = t.pos;
         const overRiver = Math.abs(t.pos - layout.getRiverCenterZ(t.roadCenter)) < CITY.RIVER_HALF_W + 7;
-        t.mesh.position.set(t.roadCenter - t.laneOffset, overRiver ? 0.31 : 0.1, t.pos);
+        t.mesh.position.set(t.x, overRiver ? 0.31 : 0.1, t.z);
         t.mesh.rotation.y = t.dir > 0 ? 0 : Math.PI;
       }
     }
 
-    // Update all 220 articulated roaming people
     for (const p of people) {
       let x = p.g.position.x;
       let z = p.g.position.z;
@@ -848,13 +887,13 @@ export function buildCityWorld(scene, layout, mats) {
       let vz = 0;
 
       if (p.kind === 'orbit') {
-        const prevX = p.cx + Math.cos(p.angle) * p.rx;
-        const prevZ = p.cz + Math.sin(p.angle) * p.rz;
+        const px = p.cx + Math.cos(p.angle) * p.rx;
+        const pz = p.cz + Math.sin(p.angle) * p.rz;
         p.angle += p.speed * dt;
         x = p.cx + Math.cos(p.angle) * p.rx;
         z = p.cz + Math.sin(p.angle) * p.rz;
-        vx = x - prevX;
-        vz = z - prevZ;
+        vx = x - px;
+        vz = z - pz;
       } else if (p.kind === 'riverwalk') {
         p.x += p.dir * p.speed * dt;
         if (p.x > layout.maxX - 8) { p.x = layout.maxX - 8; p.dir = -1; }
@@ -862,14 +901,12 @@ export function buildCityWorld(scene, layout, mats) {
         x = p.x;
         z = layout.getRiverCenterZ(x) + p.side * (CITY.RIVER_HALF_W + 2.3);
         vx = p.dir;
-        vz = 0;
       } else if (p.kind === 'bridgewalk') {
         p.z += p.dir * p.speed * dt;
         if (p.z > p.maxZ) { p.z = p.maxZ; p.dir = -1; }
         if (p.z < p.minZ) { p.z = p.minZ; p.dir = 1; }
         x = p.x;
         z = p.z;
-        vx = 0;
         vz = p.dir;
       } else {
         p.t += p.dir * p.speed * dt;
@@ -883,22 +920,23 @@ export function buildCityWorld(scene, layout, mats) {
         else { x = b.xMin + pad; z = b.zMin + pad + p.t * (b.d - pad * 2); vz = p.dir; }
       }
 
-      const swing = Math.sin(elapsed * 8.2 + p.phase) * 0.58;
-      const bob = Math.abs(Math.sin(elapsed * 8.2 + p.phase)) * 0.1;
+      const swing = Math.sin(elapsed * 8.2 + p.phase) * 0.62;
+      const bob = Math.abs(Math.sin(elapsed * 8.2 + p.phase)) * 0.09;
       p.g.position.set(x, p.yBase + bob, z);
       if (Math.abs(vx) > 0.0001 || Math.abs(vz) > 0.0001) {
         p.g.rotation.y = Math.atan2(vx, vz);
       }
       p.legL.rotation.x = swing;
       p.legR.rotation.x = -swing;
-      p.armL.rotation.x = -swing * 0.78;
-      p.armR.rotation.x = swing * 0.78;
+      p.armL.rotation.x = -swing * 0.72;
+      p.armR.rotation.x = swing * 0.72;
     }
   }
 
   function setNightIntensity(factor) {
-    lampBulbMat.emissiveIntensity = 0.12 + factor * 2.2;
-    carHeadlightMat.emissiveIntensity = 0.15 + factor * 2.1;
+    lampBulbMat.emissiveIntensity = 0.14 + factor * 2.2;
+    carHeadlightMat.emissiveIntensity = 0.2 + factor * 2.1;
+    carTailMat.emissiveIntensity = 0.3 + factor * 1.4;
     riverMat.emissiveIntensity = 0.14 + factor * 0.18;
     cloudTopMat.color.setHex(factor > 0.5 ? 0x62779c : 0xffffff);
     cloudTopMat.emissiveIntensity = 0.24 * (1 - factor * 0.8);
@@ -928,6 +966,8 @@ export function buildCityWorld(scene, layout, mats) {
   return {
     worldGroup,
     emptyPlotsInst,
+    worldColliders,
+    traffic,
     resolveEmptyPlotHit,
     updateAmbient,
     setNightIntensity,

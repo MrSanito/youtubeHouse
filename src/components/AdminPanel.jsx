@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { toast } from 'sonner';
 import {
   COLOR_THEMES,
   LEVELS,
@@ -33,7 +34,6 @@ export default function AdminPanel({ initialAuthenticated, initialData, initialH
   const [actionKeyConfirm, setActionKeyConfirm] = useState('');
   const [bulkText, setBulkText] = useState('');
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState(null); // { kind: 'ok'|'err', msg }
 
   // Table filter & sort
   const [filterQ, setFilterQ] = useState('');
@@ -41,10 +41,8 @@ export default function AdminPanel({ initialAuthenticated, initialData, initialH
   const [sortBy, setSortBy] = useState('newest');
 
   const flash = (msg, kind = 'ok') => {
-    setFeedback({ msg, kind });
-    setTimeout(() => {
-      setFeedback((cur) => (cur?.msg === msg ? null : cur));
-    }, 3600);
+    if (kind === 'err') toast.error(msg);
+    else toast.success(msg);
   };
 
   const buildHeaders = () => {
@@ -81,6 +79,7 @@ export default function AdminPanel({ initialAuthenticated, initialData, initialH
       setAuthenticated(true);
       setActionKeyConfirm(adminKeyInput.trim());
       setAdminKeyInput('');
+      toast.success('Admin console unlocked!');
       await refreshData();
     } catch {
       setLoginError('Could not reach server. Try again.');
@@ -95,6 +94,7 @@ export default function AdminPanel({ initialAuthenticated, initialData, initialH
     setActionKeyConfirm('');
     setResidents([]);
     setStats(computeStats([]));
+    toast('Signed out of Admin');
   };
 
   const handleSubmitSingle = async (e) => {
@@ -393,12 +393,6 @@ export default function AdminPanel({ initialAuthenticated, initialData, initialH
             </button>
           </div>
         </header>
-
-        {feedback && (
-          <div className={`admin-banner ${feedback.kind === 'err' ? 'err' : 'ok'}`}>
-            {feedback.msg}
-          </div>
-        )}
 
         <section className="admin-stats-grid">
           <div className="admin-stat-card">

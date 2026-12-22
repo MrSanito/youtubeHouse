@@ -89,6 +89,14 @@ class SoundFX {
     this.tone(330, 0.1, 'sine', 0.05, 0);
     this.tone(495, 0.14, 'sine', 0.05, 0.05);
   }
+
+  playBump() {
+    const nowMs = Date.now();
+    if (this._lastBump && nowMs - this._lastBump < 180) return;
+    this._lastBump = nowMs;
+    this.tone(110, 0.1, 'triangle', 0.09, 0);
+    this.tone(72, 0.12, 'sine', 0.08, 0.02);
+  }
 }
 
 export const soundFX = new SoundFX();
