@@ -1639,8 +1639,8 @@ select {
   color: #ffffff;
 }
 
-/* Automatically enable touch controls & clean phone ergonomics on mobile / touch devices */
-@media (pointer: coarse), (max-width: 900px) {
+/* Automatically enable touch controls & clean phone ergonomics on mobile / touch / landscape phones */
+@media (pointer: coarse), (max-width: 980px), (max-height: 540px) {
   .touch-controls {
     display: flex;
   }
@@ -1649,7 +1649,7 @@ select {
     display: none !important;
   }
   .hud-right-actions {
-    top: max(134px, calc(env(safe-area-inset-top) + 122px));
+    top: max(124px, calc(env(safe-area-inset-top) + 114px));
     bottom: auto;
     right: max(12px, env(safe-area-inset-right));
     grid-template-columns: repeat(2, 40px);
@@ -1691,6 +1691,92 @@ select {
   #minimap-canvas {
     width: 92px;
     height: 92px;
+  }
+}
+
+/* Short PHONE LANDSCAPE layout (e.g. 844x390, 932x430) — zero overlap, PUBG/GTA Mobile ergonomics! */
+@media (max-height: 540px) and (orientation: landscape) {
+  .touch-controls {
+    padding: 0 max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  }
+  .joy-pad {
+    width: 108px;
+    height: 108px;
+  }
+  .joy-knob {
+    width: 44px;
+    height: 44px;
+  }
+  .touch-action-pad {
+    flex-direction: row;
+    gap: 12px;
+  }
+  .touch-btn {
+    width: 58px;
+    height: 58px;
+    font-size: 17px;
+  }
+  .hud-reactions {
+    top: max(10px, env(safe-area-inset-top));
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  .react-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 16px;
+  }
+  .hud-minimap-wrap {
+    top: max(10px, env(safe-area-inset-top));
+    right: max(14px, env(safe-area-inset-right));
+  }
+  #minimap-canvas {
+    width: 84px;
+    height: 84px;
+  }
+  .hud-right-actions {
+    top: max(108px, calc(env(safe-area-inset-top) + 98px));
+    right: max(14px, env(safe-area-inset-right));
+    grid-template-columns: repeat(3, 36px);
+    gap: 6px;
+  }
+  .round-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+  .hud-vehicle-cta {
+    bottom: max(18px, env(safe-area-inset-bottom));
+    padding: 8px 16px;
+    font-size: 12.5px;
+  }
+  .top-bar {
+    top: max(8px, env(safe-area-inset-top));
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  .search-wrap {
+    min-width: 150px;
+    max-width: 240px;
+  }
+  .bottom-dock {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    padding: 5px;
+    gap: 4px;
+  }
+  .dock-btn {
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+  .popover {
+    bottom: max(58px, calc(env(safe-area-inset-bottom) + 52px));
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+  .inspector-card {
+    bottom: max(62px, calc(env(safe-area-inset-bottom) + 56px));
+    max-height: 68vh;
+    overflow-y: auto;
   }
 }
 
