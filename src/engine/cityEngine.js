@@ -1,0 +1,966 @@
+// Complete decoupled Three.js City Engine for YouTube House.
+// Features a buttery free-moving DRONE aerial camera (left-drag PAN anywhere left/right/up/down,
+// right-drag ORBIT, scroll zoom, WASD/Arrows glide, Q/E altitude, Shift turbo),
+// Street Explore / Car Driving mode, Helicopter flyover, raycast instanced plot & house picking,
+// smooth camera fly-to (instantly cancelled on any user input), and live minimap.
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { CAR_PAINTS } from '@/lib/config';
+import { CITY, getCityLayout } from '@/lib/cityLayout';
+import { buildResidentHouse, createBuildingMaterials } from './buildings';
+import { buildCityWorld } from './world';
+import {
+  ConfettiSystem,
+  createDrivableCar,
+  createHelicopter,
+  createPlayerAvatar,
+} from './entities';
+import { LabelsOverlay } from './labels';
+import { drawMinimap } from './minimap';
+import { soundFX } from '@/lib/audio';
+
+const DAY_SKY = new THREE.Color(0x91caf7);
+const NIGHT_SKY = new THREE.Color(0x0c142d);
+const DAY_FOG = new THREE.Color(0xd2ebfe);
+const NIGHT_FOG = new THREE.Color(0x111c3d);
+
+export class CityEngine {
+  constructor({
+    container,
+    labelsContainer,
+    minimapCanvas,
+    callbacks = {},
+  }) {
+    this.container = container;
+    this.minimapCanvas = minimapCanvas;
+    this.minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+    this.callbacks = callbacks;
+
+    this.layout = getCityLayout();
+    this.residents = [];
+    this.houseMeshes = new Map();
+    this.heightMap = new Map();
+    this.popAnims = new Map();
+    this.colliders = [];
+
+    this.selectedId = null;
+    this.mode = 'aerial'; // 'aerial' | 'explore' | 'heli'
+    this.dragMode = 'pan'; // 'pan' | 'orbit' — default PAN so drone glides effortlessly!
+    this.isNight = false;
+    this.nightFactor = 0;
+    this.carColorIdx = 0;
+    this.inCar = true;
+
+    this.flyAnim = null;
+
+    // Player starts on main South Bank boulevard overlooking Central Plaza & the river bridges!
+    const southRoadZ = this.layout.centerPlaza.zMax + 6.2;
+    this.playerPos = new THREE.Vector3(0, 0.2, southRoadZ);
+    this.playerYaw = Math.PI;
+    this.playerVelY = 0;
+    this.playerSpeed = 0;
+    this.carPos = new THREE.Vector3(0, 0.14, southRoadZ);
+    this.carYaw = Math.PI / 2;
+    this.carSpeed = 0;
+    this.heliPos = new THREE.Vector3(0, 62, 110);
+    this.heliYaw = Math.PI;
+    this.heliSpeed = 0;
+    this.boostTimer = 0;
+
+    this.camYawOffset = 0;
+    this.camPitch = 0.28;
+    this.draggingLook = false;
+    this.lastPointer = { x: 0, y: 0 };
+    this.pointerDownPos = { x: 0, y: 0 };
+    this.keys = new Set();
+
+    // Scratch vectors for drone gliding
+    this.droneForward = new THREE.Vector3();
+    this.droneRight = new THREE.Vector3();
+    this.droneMove = new THREE.Vector3();
+    this.upVec = new THREE.Vector3(0, 1, 0);
+
+    // Renderer
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(container.clientWidth || 1, container.clientHeight || 1);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.07;
+    container.appendChild(this.renderer.domElement);
+
+    // Scene & distant atmospheric fog (smooth blend into endless green horizon!)
+    this.scene = new THREE.Scene();
+    this.scene.background = DAY_SKY.clone();
+    this.scene.fog = new THREE.Fog(DAY_FOG.clone(), 1050, 5200);
+
+    // Camera — high wide drone view showing central bold river dividing north & south halves!
+    const aspect = (container.clientWidth || 1) / (container.clientHeight || 1);
+    this.camera = new THREE.PerspectiveCamera(50, aspect, 1.5, 9500);
+    this.camera.position.set(145, 255, 425);
+
+    // Aerial Drone OrbitControls
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.enablePan = true;
+    this.controls.screenSpacePanning = false; // Glide cleanly horizontally across the entire map!
+    this.controls.panSpeed = 1.3;
+    this.controls.zoomSpeed = 1.18;
+    this.controls.rotateSpeed = 0.72;
+    this.controls.minPolarAngle = 0.06; // Nearly straight top-down drone satellite angle
+    this.controls.maxPolarAngle = Math.PI * 0.485;
+    this.controls.minDistance = 16;
+    this.controls.maxDistance = 1450;
+    this.controls.target.set(0, 0, 0);
+    this.applyDragMode('pan');
+
+    // Lighting with shadow camera centered dynamically on view target
+    this.hemiLight = new THREE.HemisphereLight(0xe5f5ff, 0x6ea851, 0.9);
+    this.scene.add(this.hemiLight);
+
+    this.sunOffset = new THREE.Vector3(260, 390, 220);
+    this.sunLight = new THREE.DirectionalLight(0xfff6e0, 1.34);
+    this.sunLight.position.copy(this.sunOffset);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 1400;
+    const sd = 420;
+    this.sunLight.shadow.camera.left = -sd;
+    this.sunLight.shadow.camera.right = sd;
+    this.sunLight.shadow.camera.top = sd;
+    this.sunLight.shadow.camera.bottom = -sd;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Stars for Night Mode
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = [];
+    for (let i = 0; i < 850; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 1350 + Math.random() * 1100;
+      const y = 260 + Math.random() * 900;
+      starPos.push(Math.cos(a) * r, y, Math.sin(a) * r);
+    }
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+    this.starMat = new THREE.PointsMaterial({ color: 0xeef5ff, size: 4.2, transparent: true, opacity: 0 });
+    this.stars = new THREE.Points(starGeo, this.starMat);
+    this.scene.add(this.stars);
+
+    // Materials & World
+    this.mats = createBuildingMaterials();
+    this.world = buildCityWorld(this.scene, this.layout, this.mats);
+
+    this.housesGroup = new THREE.Group();
+    this.scene.add(this.housesGroup);
+
+    this.selectionRing = new THREE.Mesh(
+      new THREE.RingGeometry(7.2, 8.8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xff4e3a, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+    );
+    this.selectionRing.rotation.x = -Math.PI / 2;
+    this.selectionRing.visible = false;
+    this.scene.add(this.selectionRing);
+
+    this.avatar = createPlayerAvatar();
+    this.avatar.group.visible = false;
+    this.scene.add(this.avatar.group);
+
+    this.car = createDrivableCar();
+    this.car.group.position.copy(this.carPos);
+    this.car.group.rotation.y = this.carYaw;
+    this.car.group.visible = false;
+    this.scene.add(this.car.group);
+
+    this.heli = createHelicopter();
+    this.heli.group.visible = false;
+    this.scene.add(this.heli.group);
+
+    this.confetti = new ConfettiSystem(this.scene);
+    this.labels = new LabelsOverlay(labelsContainer, (id) => {
+      if (this.callbacks.onSelectResident) this.callbacks.onSelectResident(id);
+    });
+
+    this.raycaster = new THREE.Raycaster();
+    this.mouseNdc = new THREE.Vector2();
+
+    this.bindEvents();
+
+    this.clock = new THREE.Clock();
+    this.elapsed = 0;
+    this.lastHudTick = 0;
+    this.rafId = 0;
+    this.animate();
+  }
+
+  applyDragMode(mode) {
+    this.dragMode = mode === 'orbit' ? 'orbit' : 'pan';
+    if (this.dragMode === 'pan') {
+      this.controls.mouseButtons = {
+        LEFT: THREE.MOUSE.PAN,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.ROTATE,
+      };
+      this.controls.touches = {
+        ONE: THREE.TOUCH.PAN,
+        TWO: THREE.TOUCH.DOLLY_ROTATE,
+      };
+      this.renderer.domElement.style.cursor = 'grab';
+    } else {
+      this.controls.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      };
+      this.controls.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      };
+      this.renderer.domElement.style.cursor = 'default';
+    }
+    return this.dragMode;
+  }
+
+  setMinimapCanvas(canvas) {
+    this.minimapCanvas = canvas;
+    this.minimapCtx = canvas ? canvas.getContext('2d') : null;
+  }
+
+  syncResidents(residents, highlightIds = []) {
+    this.residents = residents;
+    const aliveIds = new Set();
+    const occupiedPlots = new Set();
+    const plaza = this.layout.centerPlaza;
+    const nextColliders = [{ x: plaza.cx, z: plaza.cz, r: 9.0, isCircle: true }];
+
+    for (const r of residents) {
+      const plot = this.layout.plotMap.get(r.plotId);
+      if (!plot) continue;
+      aliveIds.add(r.id);
+      occupiedPlots.add(plot.id);
+
+      const prevMesh = this.houseMeshes.get(r.id);
+      const sig = `${r.plotId}|${r.level}|${r.color}|${r.handle}`;
+      const needsRebuild = !prevMesh || prevMesh.userData.sig !== sig;
+
+      if (needsRebuild) {
+        if (prevMesh) this.housesGroup.remove(prevMesh);
+        const mesh = buildResidentHouse(r, plot, this.mats);
+        mesh.userData.sig = sig;
+        this.housesGroup.add(mesh);
+        this.houseMeshes.set(r.id, mesh);
+        this.heightMap.set(r.id, mesh.userData.labelHeight);
+
+        if (highlightIds.includes(r.id)) {
+          this.popAnims.set(r.id, { progress: 0 });
+          this.confetti.burst(
+            plot.x,
+            mesh.userData.labelHeight * 0.65,
+            plot.z,
+            r.level >= 5 ? 68 : 38,
+            r.level >= 5 ? 20 : 14
+          );
+        }
+      }
+
+      const mesh = this.houseMeshes.get(r.id);
+      nextColliders.push({
+        x: plot.x,
+        z: plot.z,
+        halfW: mesh.userData.colliderW || 4.8,
+        halfD: mesh.userData.colliderD || 4.4,
+      });
+    }
+
+    for (const [id, mesh] of this.houseMeshes.entries()) {
+      if (!aliveIds.has(id)) {
+        this.housesGroup.remove(mesh);
+        this.houseMeshes.delete(id);
+        this.heightMap.delete(id);
+        this.popAnims.delete(id);
+      }
+    }
+
+    this.colliders = nextColliders;
+    this.world.syncEmptyPlots(occupiedPlots);
+    this.labels.sync(residents, this.layout.plotMap, this.heightMap);
+    this.updateSelectionRing();
+  }
+
+  celebrateResident(id) {
+    const r = this.residents.find((x) => x.id === id);
+    if (!r) return;
+    const plot = this.layout.plotMap.get(r.plotId);
+    const mesh = this.houseMeshes.get(id);
+    if (!plot || !mesh) return;
+    this.popAnims.set(id, { progress: 0 });
+    this.confetti.burst(plot.x, mesh.userData.labelHeight * 0.65, plot.z, r.level >= 5 ? 72 : 42, r.level >= 5 ? 22 : 14);
+  }
+
+  setSelectedResident(id) {
+    this.selectedId = id;
+    this.updateSelectionRing();
+  }
+
+  updateSelectionRing() {
+    if (!this.selectedId) {
+      this.selectionRing.visible = false;
+      return;
+    }
+    const r = this.residents.find((x) => x.id === this.selectedId);
+    const plot = r ? this.layout.plotMap.get(r.plotId) : null;
+    if (!plot) {
+      this.selectionRing.visible = false;
+      return;
+    }
+    this.selectionRing.position.set(plot.x, 0.34, plot.z);
+    this.selectionRing.visible = true;
+  }
+
+  focusResident(id, instant = false) {
+    const r = this.residents.find((x) => x.id === id);
+    const plot = r ? this.layout.plotMap.get(r.plotId) : null;
+    if (!plot) return;
+
+    if (this.mode !== 'aerial') this.setMode('aerial');
+    const mesh = this.houseMeshes.get(id);
+    const h = mesh?.userData?.labelHeight || 10;
+    const dist = r.level >= 5 ? 76 : r.level >= 4 ? 56 : 44;
+    const target = new THREE.Vector3(plot.x, h * 0.35, plot.z);
+    const camPos = new THREE.Vector3(
+      plot.x + dist * 0.62,
+      Math.max(22, h * 0.7 + 14),
+      plot.z + plot.facingZ * dist * 0.85
+    );
+    this.startFlyTo(camPos, target, instant ? 0.01 : 0.78);
+  }
+
+  focusPoint(x, y, z, camOffset = [65, 52, 90]) {
+    if (this.mode !== 'aerial') this.setMode('aerial');
+    this.startFlyTo(
+      new THREE.Vector3(x + camOffset[0], y + camOffset[1], z + camOffset[2]),
+      new THREE.Vector3(x, y, z),
+      0.85
+    );
+  }
+
+  focusOverview() {
+    if (this.mode !== 'aerial') this.setMode('aerial');
+    this.startFlyTo(
+      new THREE.Vector3(145, 255, 425),
+      new THREE.Vector3(0, 0, 0),
+      0.9
+    );
+  }
+
+  focusPlot(plotId) {
+    const plot = this.layout.plotMap.get(plotId);
+    if (!plot) return;
+    this.focusPoint(plot.x, 1, plot.z, [26, 28, plot.facingZ * 34]);
+  }
+
+  driveToResident(id) {
+    const r = this.residents.find((x) => x.id === id);
+    const plot = r ? this.layout.plotMap.get(r.plotId) : null;
+    if (!plot) return;
+
+    const roadZ = plot.z + plot.facingZ * (plot.d / 2 + CITY.SIDEWALK_W + 6.2);
+    this.carPos.set(plot.x, 0.14, roadZ);
+    this.carYaw = plot.facingZ > 0 ? Math.PI / 2 : -Math.PI / 2;
+    this.carSpeed = 0;
+    this.playerPos.copy(this.carPos);
+    this.playerYaw = this.carYaw;
+    this.inCar = true;
+    this.camYawOffset = 0;
+    this.setMode('explore');
+  }
+
+  setMode(nextMode) {
+    if (this.mode === nextMode) return;
+    this.mode = nextMode;
+    this.flyAnim = null;
+    this.camYawOffset = 0;
+    this.draggingLook = false;
+    soundFX.playMode();
+
+    if (nextMode === 'aerial') {
+      this.controls.enabled = true;
+      this.applyDragMode(this.dragMode);
+      this.avatar.group.visible = false;
+      this.car.group.visible = false;
+      this.heli.group.visible = false;
+    } else if (nextMode === 'explore') {
+      this.controls.enabled = false;
+      this.renderer.domElement.style.cursor = 'grab';
+      this.heli.group.visible = false;
+      this.car.group.visible = true;
+      this.avatar.group.visible = !this.inCar;
+      this.car.group.position.copy(this.carPos);
+      this.car.group.rotation.y = this.carYaw;
+    } else if (nextMode === 'heli') {
+      this.controls.enabled = false;
+      this.renderer.domElement.style.cursor = 'grab';
+      this.avatar.group.visible = false;
+      this.car.group.visible = true;
+      this.heli.group.visible = true;
+      if (this.heliPos.y < 30) this.heliPos.set(this.carPos.x, 62, this.carPos.z + 30);
+    }
+
+    if (this.callbacks.onModeChange) {
+      this.callbacks.onModeChange(nextMode, { inCar: this.inCar });
+    }
+  }
+
+  toggleNight() {
+    this.isNight = !this.isNight;
+    return this.isNight;
+  }
+
+  toggleCar() {
+    if (this.mode !== 'explore') return this.inCar;
+    if (this.inCar) {
+      this.inCar = false;
+      const sideX = Math.cos(this.carYaw) * 2.8;
+      const sideZ = -Math.sin(this.carYaw) * 2.8;
+      this.playerPos.set(this.carPos.x + sideX, 0.2, this.carPos.z + sideZ);
+      this.playerYaw = this.carYaw;
+      this.carSpeed = 0;
+      this.avatar.group.visible = true;
+    } else {
+      const dist = Math.hypot(this.playerPos.x - this.carPos.x, this.playerPos.z - this.carPos.z);
+      if (dist > 16) this.carPos.set(this.playerPos.x, 0.14, this.playerPos.z);
+      this.inCar = true;
+      this.avatar.group.visible = false;
+    }
+    soundFX.playPop();
+    if (this.callbacks.onHudUpdate) {
+      this.callbacks.onHudUpdate({ speedKmh: 0, inCar: this.inCar, mode: this.mode });
+    }
+    return this.inCar;
+  }
+
+  cycleCarColor() {
+    this.carColorIdx = (this.carColorIdx + 1) % CAR_PAINTS.length;
+    const paint = CAR_PAINTS[this.carColorIdx];
+    this.car.setColor(paint.hex);
+    soundFX.playPop();
+    return paint;
+  }
+
+  teleportHome() {
+    if (this.mode === 'explore') {
+      const southRoadZ = this.layout.centerPlaza.zMax + 6.2;
+      this.carPos.set(0, 0.14, southRoadZ);
+      this.carYaw = Math.PI / 2;
+      this.carSpeed = 0;
+      this.playerPos.copy(this.carPos);
+      this.playerYaw = this.carYaw;
+      this.camYawOffset = 0;
+    } else if (this.mode === 'heli') {
+      this.heliPos.set(0, 62, 110);
+      this.heliYaw = Math.PI;
+    } else {
+      this.focusOverview();
+    }
+    soundFX.playMode();
+  }
+
+  triggerBoost() {
+    this.boostTimer = 1.6;
+    const p = this.mode === 'heli' ? this.heliPos : this.inCar ? this.carPos : this.playerPos;
+    this.confetti.burst(p.x, p.y + 3, p.z, 28, 12);
+    soundFX.playLevelUp(3);
+  }
+
+  triggerReaction(emoji) {
+    if (this.mode !== 'aerial') {
+      const p = this.mode === 'heli' ? this.heliPos : this.inCar ? this.carPos : this.playerPos;
+      this.confetti.burst(p.x, p.y + 4, p.z, emoji === '🎆' ? 45 : 18, 12);
+    }
+    soundFX.playPop();
+  }
+
+  startFlyTo(targetCamPos, targetLookAt, duration = 0.85) {
+    this.flyAnim = {
+      startCam: this.camera.position.clone(),
+      endCam: targetCamPos.clone(),
+      startTarget: this.controls.target.clone(),
+      endTarget: targetLookAt.clone(),
+      duration,
+      t: 0,
+    };
+  }
+
+  resolveCollisions(pos, radius) {
+    // Keep player/car inside the city perimeter boundary wall!
+    const bx = this.layout.maxX + 2;
+    const bz = this.layout.maxZ + 2;
+    pos.x = Math.max(-bx, Math.min(bx, pos.x));
+    pos.z = Math.max(-bz, Math.min(bz, pos.z));
+
+    // Prevent crossing the central river except across any of the 16 bridges!
+    const rz = this.layout.getRiverCenterZ(pos.x);
+    if (Math.abs(pos.z - rz) < CITY.RIVER_HALF_W + 0.8) {
+      const onBridge = this.layout.roadsX.some(
+        (road) => Math.abs(pos.x - road.center) < road.width / 2 - 0.5
+      );
+      if (!onBridge) {
+        pos.z = pos.z >= rz ? rz + CITY.RIVER_HALF_W + 0.8 : rz - CITY.RIVER_HALF_W - 0.8;
+      }
+    }
+
+    for (const c of this.colliders) {
+      if (c.isCircle) {
+        const dx = pos.x - c.x;
+        const dz = pos.z - c.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = c.r + radius;
+        if (dist < minDist && dist > 0.001) {
+          pos.x = c.x + (dx / dist) * minDist;
+          pos.z = c.z + (dz / dist) * minDist;
+        }
+      } else {
+        const dx = pos.x - c.x;
+        const dz = pos.z - c.z;
+        const px = c.halfW + radius - Math.abs(dx);
+        const pz = c.halfD + radius - Math.abs(dz);
+        if (px > 0 && pz > 0) {
+          if (px < pz) pos.x += dx >= 0 ? px : -px;
+          else pos.z += dz >= 0 ? pz : -pz;
+        }
+      }
+    }
+  }
+
+  getActiveGroundY(x, z) {
+    const rz = this.layout.getRiverCenterZ(x);
+    if (Math.abs(z - rz) < CITY.RIVER_HALF_W + 8) return 0.3;
+    return 0.14;
+  }
+
+  bindEvents() {
+    const dom = this.renderer.domElement;
+
+    this.onResize = () => {
+      const w = this.container.clientWidth || 1;
+      const h = this.container.clientHeight || 1;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', this.onResize);
+
+    this.onContextMenu = (e) => {
+      // Allow clean right-drag orbiting in drone mode without browser context menu popping up
+      if (this.mode === 'aerial') e.preventDefault();
+    };
+    dom.addEventListener('contextmenu', this.onContextMenu);
+
+    this.onPointerDown = (e) => {
+      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.lastPointer = { x: e.clientX, y: e.clientY };
+      if (this.mode !== 'aerial') {
+        this.draggingLook = true;
+      } else {
+        this.flyAnim = null;
+        if (this.dragMode === 'pan') dom.style.cursor = 'grabbing';
+      }
+    };
+    dom.addEventListener('pointerdown', this.onPointerDown);
+
+    this.onWheel = () => {
+      this.flyAnim = null;
+    };
+    dom.addEventListener('wheel', this.onWheel, { passive: true });
+
+    this.onPointerMove = (e) => {
+      if (this.draggingLook && this.mode !== 'aerial') {
+        const dx = e.clientX - this.lastPointer.x;
+        const dy = e.clientY - this.lastPointer.y;
+        this.camYawOffset -= dx * 0.006;
+        this.camPitch = Math.max(0.1, Math.min(0.95, this.camPitch + dy * 0.005));
+        this.lastPointer = { x: e.clientX, y: e.clientY };
+      }
+    };
+    window.addEventListener('pointermove', this.onPointerMove);
+
+    this.onPointerUp = (e) => {
+      this.draggingLook = false;
+      if (this.mode === 'aerial' && this.dragMode === 'pan') {
+        dom.style.cursor = 'grab';
+      }
+      const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+      if (moved < 6 && e.button === 0 && this.mode === 'aerial') {
+        this.handleSceneClick(e);
+      }
+    };
+    window.addEventListener('pointerup', this.onPointerUp);
+
+    this.onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      const k = e.code;
+      this.keys.add(k);
+
+      if (this.mode === 'aerial') {
+        if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE', 'Space'].includes(k)) {
+          this.flyAnim = null;
+        }
+        if (k === 'KeyR') this.focusOverview();
+      } else if (this.mode === 'explore') {
+        if (k === 'KeyE') {
+          this.toggleCar();
+        } else if (k === 'KeyH') {
+          soundFX.playHorn();
+          this.confetti.burst(this.carPos.x, 3.2, this.carPos.z, 8, 6);
+        } else if (k === 'Space' && !this.inCar && this.playerPos.y <= this.getActiveGroundY(this.playerPos.x, this.playerPos.z) + 0.15) {
+          this.playerVelY = 12.5;
+        }
+      }
+    };
+    window.addEventListener('keydown', this.onKeyDown);
+
+    this.onKeyUp = (e) => {
+      this.keys.delete(e.code);
+    };
+    window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  handleSceneClick(e) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+
+    // 1. Check houses first
+    const houseHits = this.raycaster.intersectObjects(this.housesGroup.children, true);
+    if (houseHits.length) {
+      const rid = houseHits[0].object.userData?.residentId;
+      if (rid && this.callbacks.onSelectResident) {
+        this.callbacks.onSelectResident(rid);
+        return;
+      }
+    }
+
+    // 2. Check instanced empty plots
+    const emptyHits = this.raycaster.intersectObject(this.world.emptyPlotsInst, false);
+    if (emptyHits.length) {
+      const plotId = this.world.resolveEmptyPlotHit(emptyHits[0].instanceId);
+      if (plotId && this.callbacks.onClickEmptyPlot) {
+        this.callbacks.onClickEmptyPlot(plotId);
+        return;
+      }
+    }
+
+    if (this.callbacks.onDeselect) this.callbacks.onDeselect();
+  }
+
+  updateDronePan(dt) {
+    if (this.flyAnim) return;
+
+    const fwd = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+                (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const strafe = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+                   (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    const alt = (this.keys.has('KeyE') || this.keys.has('Space') ? 1 : 0) -
+                (this.keys.has('KeyQ') ? 1 : 0);
+
+    const turbo = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.4 : 1.0;
+    const camHeight = Math.max(25, this.camera.position.y - this.controls.target.y);
+    const glideSpeed = Math.max(60, camHeight * 1.15) * turbo;
+
+    if (fwd !== 0 || strafe !== 0) {
+      this.camera.getWorldDirection(this.droneForward);
+      this.droneForward.y = 0;
+      if (this.droneForward.lengthSq() < 0.0001) {
+        this.droneForward.set(0, 0, -1);
+      } else {
+        this.droneForward.normalize();
+      }
+      this.droneRight.crossVectors(this.droneForward, this.upVec).normalize();
+
+      this.droneMove.set(0, 0, 0);
+      this.droneMove.addScaledVector(this.droneForward, fwd);
+      this.droneMove.addScaledVector(this.droneRight, strafe);
+      if (this.droneMove.lengthSq() > 0) {
+        this.droneMove.normalize().multiplyScalar(glideSpeed * dt);
+        this.camera.position.add(this.droneMove);
+        this.controls.target.add(this.droneMove);
+      }
+    }
+
+    if (alt !== 0) {
+      const yDelta = alt * glideSpeed * 0.72 * dt;
+      const nextDist = this.camera.position.distanceTo(this.controls.target) + yDelta;
+      if (nextDist >= 18 && nextDist <= 1450) {
+        this.camera.position.y = Math.max(14, Math.min(1300, this.camera.position.y + yDelta));
+      }
+    }
+
+    // Clamp drone target gracefully across the entire expanded world (never gets lost or stuck)
+    const maxPanX = 1150;
+    const maxPanZ = 880;
+    const clampedX = Math.max(-maxPanX, Math.min(maxPanX, this.controls.target.x));
+    const clampedZ = Math.max(-maxPanZ, Math.min(maxPanZ, this.controls.target.z));
+    if (clampedX !== this.controls.target.x || clampedZ !== this.controls.target.z) {
+      this.camera.position.x += clampedX - this.controls.target.x;
+      this.camera.position.z += clampedZ - this.controls.target.z;
+      this.controls.target.x = clampedX;
+      this.controls.target.z = clampedZ;
+    }
+    this.controls.target.y = Math.max(0, Math.min(60, this.controls.target.y));
+  }
+
+  updateExplore(dt) {
+    const f = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+              (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const turn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
+                 (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+    const boostMult = this.boostTimer > 0 ? 1.75 : 1.0;
+
+    if (this.inCar) {
+      const maxFwd = 38 * boostMult;
+      const accel = 46 * boostMult;
+      if (f > 0) this.carSpeed = Math.min(maxFwd, this.carSpeed + accel * dt);
+      else if (f < 0) this.carSpeed = Math.max(-16, this.carSpeed - accel * 0.9 * dt);
+      else this.carSpeed *= Math.pow(0.24, dt);
+
+      if (Math.abs(this.carSpeed) > 0.4) {
+        const steerSign = this.carSpeed >= 0 ? 1 : -1;
+        this.carYaw += turn * steerSign * 2.15 * Math.min(1, Math.abs(this.carSpeed) / 10) * dt;
+      }
+
+      this.carPos.x += Math.sin(this.carYaw) * this.carSpeed * dt;
+      this.carPos.z += Math.cos(this.carYaw) * this.carSpeed * dt;
+      this.resolveCollisions(this.carPos, 2.2);
+      this.carPos.y = this.getActiveGroundY(this.carPos.x, this.carPos.z);
+
+      this.car.group.position.copy(this.carPos);
+      this.car.group.rotation.y = this.carYaw;
+      for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.4;
+
+      this.playerPos.copy(this.carPos);
+      this.playerYaw = this.carYaw;
+      this.playerSpeed = Math.abs(this.carSpeed);
+
+      const camYaw = this.carYaw + this.camYawOffset;
+      const camDist = 14.8;
+      const targetPos = new THREE.Vector3(
+        this.carPos.x - Math.sin(camYaw) * camDist,
+        this.carPos.y + 5.4 + Math.sin(this.camPitch) * 6.5,
+        this.carPos.z - Math.cos(camYaw) * camDist
+      );
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 7.5));
+      this.camera.lookAt(this.carPos.x, this.carPos.y + 2.0, this.carPos.z);
+    } else {
+      const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.85 : 1.0;
+      const moveSpeed = 12.5 * sprint * boostMult;
+      if (turn !== 0) this.playerYaw += turn * 2.7 * dt;
+      const moving = f !== 0;
+      if (moving) {
+        this.playerPos.x += Math.sin(this.playerYaw) * f * moveSpeed * dt;
+        this.playerPos.z += Math.cos(this.playerYaw) * f * moveSpeed * dt;
+        this.playerSpeed = moveSpeed;
+      } else {
+        this.playerSpeed = 0;
+      }
+
+      this.resolveCollisions(this.playerPos, 0.85);
+      const gy = this.getActiveGroundY(this.playerPos.x, this.playerPos.z);
+      this.playerVelY -= 28 * dt;
+      this.playerPos.y += this.playerVelY * dt;
+      if (this.playerPos.y <= gy) {
+        this.playerPos.y = gy;
+        this.playerVelY = 0;
+      }
+
+      this.avatar.group.position.copy(this.playerPos);
+      this.avatar.group.rotation.y = this.playerYaw;
+      const swing = moving ? Math.sin(this.elapsed * (sprint > 1 ? 14 : 9.5)) * 0.55 : 0;
+      this.avatar.legL.rotation.x = swing;
+      this.avatar.legR.rotation.x = -swing;
+      this.avatar.armL.rotation.x = -swing * 0.85;
+      this.avatar.armR.rotation.x = swing * 0.85;
+
+      const camYaw = this.playerYaw + this.camYawOffset;
+      const targetPos = new THREE.Vector3(
+        this.playerPos.x - Math.sin(camYaw) * 10.5,
+        this.playerPos.y + 4.4 + Math.sin(this.camPitch) * 4.5,
+        this.playerPos.z - Math.cos(camYaw) * 10.5
+      );
+      this.camera.position.lerp(targetPos, Math.min(1, dt * 8));
+      this.camera.lookAt(this.playerPos.x, this.playerPos.y + 2.1, this.playerPos.z);
+    }
+  }
+
+  updateHelicopter(dt) {
+    const f = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+              (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const turn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
+                 (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+    const up = (this.keys.has('KeyE') || this.keys.has('Space') ? 1 : 0) -
+               (this.keys.has('KeyQ') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1 : 0);
+    const boostMult = this.boostTimer > 0 ? 1.8 : 1.0;
+
+    this.heliYaw += turn * 1.9 * dt;
+    const speed = 64 * boostMult;
+    this.heliSpeed = Math.abs(f * speed);
+
+    this.heliPos.x += Math.sin(this.heliYaw) * f * speed * dt;
+    this.heliPos.z += Math.cos(this.heliYaw) * f * speed * dt;
+    this.heliPos.y = Math.max(12, Math.min(260, this.heliPos.y + up * 40 * dt));
+
+    const limitX = this.layout.maxX + 260;
+    const limitZ = this.layout.maxZ + 260;
+    this.heliPos.x = Math.max(-limitX, Math.min(limitX, this.heliPos.x));
+    this.heliPos.z = Math.max(-limitZ, Math.min(limitZ, this.heliPos.z));
+
+    this.heli.group.position.copy(this.heliPos);
+    this.heli.group.rotation.y = this.heliYaw;
+    this.heli.group.rotation.x = f * 0.16;
+    this.heli.group.rotation.z = turn * 0.16;
+    this.heli.mainRotor.rotation.y += dt * 24;
+    this.heli.tailRotor.rotation.x += dt * 32;
+
+    const camYaw = this.heliYaw + this.camYawOffset;
+    const targetCam = new THREE.Vector3(
+      this.heliPos.x - Math.sin(camYaw) * 28,
+      this.heliPos.y + 13 + Math.sin(this.camPitch) * 10,
+      this.heliPos.z - Math.cos(camYaw) * 28
+    );
+    this.camera.position.lerp(targetCam, Math.min(1, dt * 6));
+    this.camera.lookAt(this.heliPos.x, this.heliPos.y - 2.5, this.heliPos.z);
+  }
+
+  animate = () => {
+    this.rafId = requestAnimationFrame(this.animate);
+    const dt = Math.min(0.05, this.clock.getDelta());
+    this.elapsed += dt;
+    if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
+
+    // Smooth Day / Night transition
+    const targetNight = this.isNight ? 1 : 0;
+    this.nightFactor += (targetNight - this.nightFactor) * Math.min(1, dt * 3.5);
+    this.scene.background.lerpColors(DAY_SKY, NIGHT_SKY, this.nightFactor);
+    this.scene.fog.color.lerpColors(DAY_FOG, NIGHT_FOG, this.nightFactor);
+    this.sunLight.intensity = 1.34 - this.nightFactor * 0.9;
+    this.sunLight.color.setHex(this.nightFactor > 0.5 ? 0x99b8ff : 0xfff6e0);
+    this.hemiLight.intensity = 0.9 - this.nightFactor * 0.44;
+    this.starMat.opacity = Math.max(0, (this.nightFactor - 0.35) / 0.65);
+
+    this.mats.windowDay.emissiveIntensity = this.nightFactor * 1.45;
+    this.mats.windowSky.emissiveIntensity = this.nightFactor * 0.85;
+    this.mats.crownGlowMat.emissiveIntensity = 0.2 + this.nightFactor * 1.6;
+    this.mats.beaconMat.emissiveIntensity = 0.35 + (Math.sin(this.elapsed * 5.2) * 0.5 + 0.5) * (0.9 + this.nightFactor * 1.8);
+    this.world.setNightIntensity(this.nightFactor);
+    this.car.setNight(this.nightFactor);
+
+    this.world.updateAmbient(dt, this.elapsed);
+    this.confetti.update(dt);
+
+    for (const [id, anim] of this.popAnims.entries()) {
+      const mesh = this.houseMeshes.get(id);
+      if (!mesh) {
+        this.popAnims.delete(id);
+        continue;
+      }
+      anim.progress = Math.min(1, anim.progress + dt * 2.4);
+      const t = anim.progress;
+      const s = t === 1 ? 1 : 1 - Math.pow(2, -10 * t) * Math.cos((t * 10 - 0.75) * ((2 * Math.PI) / 3)) * 0.55;
+      mesh.scale.set(1 + (1 - s) * 0.08, Math.max(0.08, s), 1 + (1 - s) * 0.08);
+      if (t >= 1) {
+        mesh.scale.set(1, 1, 1);
+        this.popAnims.delete(id);
+      }
+    }
+
+    if (this.selectionRing.visible) {
+      const pulse = 1 + Math.sin(this.elapsed * 4.5) * 0.06;
+      this.selectionRing.scale.set(pulse, pulse, 1);
+    }
+
+    // Update Camera / Active Mode
+    let shadowFocus;
+    if (this.mode === 'aerial') {
+      if (this.flyAnim) {
+        this.flyAnim.t = Math.min(1, this.flyAnim.t + dt / this.flyAnim.duration);
+        const ease = 1 - Math.pow(1 - this.flyAnim.t, 3);
+        this.camera.position.lerpVectors(this.flyAnim.startCam, this.flyAnim.endCam, ease);
+        this.controls.target.lerpVectors(this.flyAnim.startTarget, this.flyAnim.endTarget, ease);
+        if (this.flyAnim.t >= 1) this.flyAnim = null;
+      } else {
+        this.updateDronePan(dt);
+      }
+      this.controls.update();
+      shadowFocus = this.controls.target;
+    } else if (this.mode === 'explore') {
+      this.updateExplore(dt);
+      shadowFocus = this.inCar ? this.carPos : this.playerPos;
+    } else {
+      this.updateHelicopter(dt);
+      shadowFocus = this.heliPos;
+    }
+
+    // Follow view focus with directional sun shadow frustum so shadows stay crisp across the 15x15 city!
+    const snapX = Math.round(shadowFocus.x / 16) * 16;
+    const snapZ = Math.round(shadowFocus.z / 16) * 16;
+    this.sunLight.target.position.set(snapX, 0, snapZ);
+    this.sunLight.position.set(snapX + this.sunOffset.x, this.sunOffset.y, snapZ + this.sunOffset.z);
+
+    this.renderer.render(this.scene, this.camera);
+
+    const w = this.container.clientWidth || 1;
+    const h = this.container.clientHeight || 1;
+    this.labels.update(this.camera, w, h, this.selectedId, this.mode);
+
+    if (this.mode !== 'aerial' && this.elapsed - this.lastHudTick > 0.065) {
+      this.lastHudTick = this.elapsed;
+      const pos = this.mode === 'heli' ? this.heliPos : this.inCar ? this.carPos : this.playerPos;
+      const yaw = this.mode === 'heli' ? this.heliYaw : this.inCar ? this.carYaw : this.playerYaw;
+      if (this.minimapCtx && this.minimapCanvas) {
+        drawMinimap(
+          this.minimapCtx,
+          this.minimapCanvas.width,
+          this.layout,
+          this.residents,
+          pos,
+          -yaw + Math.PI,
+          this.inCar && this.mode === 'explore' ? null : this.carPos,
+          this.mode
+        );
+      }
+      if (this.callbacks.onHudUpdate) {
+        const speedKmh = Math.round((this.mode === 'heli' ? this.heliSpeed : this.playerSpeed) * 2.8);
+        this.callbacks.onHudUpdate({
+          speedKmh,
+          altitude: Math.round(this.heliPos.y),
+          inCar: this.inCar,
+          mode: this.mode,
+        });
+      }
+    }
+  };
+
+  dispose() {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
+    this.renderer.domElement.removeEventListener('wheel', this.onWheel);
+    this.controls.dispose();
+    this.labels.dispose();
+    this.confetti.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}

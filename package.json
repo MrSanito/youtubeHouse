@@ -1,0 +1,18 @@
+{
+  "name": "youtube-house-city",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Next.js 3D low-poly virtual city where each YouTube comment levels up a viewer's house (Levels 1-5), backed by a server API.",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000"
+  },
+  "dependencies": {
+    "ioredis": "^6.2.0",
+    "next": "^15.1.6",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.170.0"
+  }
+}

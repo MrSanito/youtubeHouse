@@ -1,0 +1,9 @@
+{
+  "name": "YouTube House",
+  "short_name": "YTHouse",
+  "description": "3D low-poly city where every YouTube comment levels up a viewer's house (Levels 1-5).",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#dff2ff",
+  "theme_color": "#ff4e3a"
+}
