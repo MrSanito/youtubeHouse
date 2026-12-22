@@ -85,8 +85,58 @@ function makeTilakTexture() {
   return tex;
 }
 
-// Triangular waving saffron Dhwaja flag mesh
-function createFlagMesh(saffronMat, goldMat, width = 5.4, height = 2.6, yOffset = 0) {
+// Cached flag geometry & shared materials (zero duplicate allocations per flag/flame/landmark!)
+const flagGeoCache = new Map();
+function getFlagGeo(width, height) {
+  const key = `${width.toFixed(1)}_${height.toFixed(1)}`;
+  if (flagGeoCache.has(key)) return flagGeoCache.get(key);
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(width, -height * 0.42);
+  shape.lineTo(0, -height);
+  shape.closePath();
+  const geo = new THREE.ShapeGeometry(shape);
+  flagGeoCache.set(key, geo);
+  return geo;
+}
+
+const onionDomeGeoCache = new Map();
+function getSharedOnionDomeGeo(radius, height) {
+  const key = `${radius.toFixed(1)}_${height.toFixed(1)}`;
+  if (onionDomeGeoCache.has(key)) return onionDomeGeoCache.get(key);
+  const geo = createOnionDomeGeo(radius, height);
+  onionDomeGeoCache.set(key, geo);
+  return geo;
+}
+
+let sharedFlameMat = null;
+let sharedFlagMat = null;
+let sharedLandmarkGold = null;
+let sharedLandmarkWater = null;
+function getSharedMaterials() {
+  if (!sharedFlameMat) {
+    sharedFlameMat = new THREE.MeshBasicMaterial({ color: 0xffea70 });
+    sharedFlagMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b1a,
+      emissive: 0xd9480f,
+      emissiveIntensity: 0.22,
+      roughness: 0.55,
+      side: THREE.DoubleSide,
+    });
+    sharedLandmarkGold = new THREE.MeshStandardMaterial({ color: 0xffc83b, roughness: 0.24, metalness: 0.74 });
+    sharedLandmarkWater = new THREE.MeshStandardMaterial({
+      color: 0x2cc2e8,
+      emissive: 0x107da1,
+      emissiveIntensity: 0.14,
+      roughness: 0.16,
+    });
+  }
+  return { sharedFlameMat, sharedFlagMat, sharedLandmarkGold, sharedLandmarkWater };
+}
+
+// Triangular waving saffron Dhwaja flag mesh (reuses shared material & cached geometry)
+function createFlagMesh(goldMat, width = 5.4, height = 2.6, yOffset = 0) {
+  const { sharedFlagMat } = getSharedMaterials();
   const g = new THREE.Group();
   g.userData.noBatch = true;
 
@@ -96,15 +146,7 @@ function createFlagMesh(saffronMat, goldMat, width = 5.4, height = 2.6, yOffset 
   pole.userData.noBatch = true;
   g.add(pole);
 
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  shape.lineTo(width, -height * 0.42);
-  shape.lineTo(0, -height);
-  shape.closePath();
-  const flagGeo = new THREE.ShapeGeometry(shape);
-  const flagMat = saffronMat.clone();
-  flagMat.side = THREE.DoubleSide;
-  const cloth = new THREE.Mesh(flagGeo, flagMat);
+  const cloth = new THREE.Mesh(getFlagGeo(width, height), sharedFlagMat);
   cloth.position.set(0.12, height + 3.1 + yOffset, 0);
   cloth.userData.noBatch = true;
   g.add(cloth);
@@ -204,7 +246,7 @@ function addNagaraShikhara(
   if (withFlag && animatedFlags) {
     const fw = Math.max(3.6, baseR * 0.62);
     const fh = Math.max(1.8, baseR * 0.31);
-    const flag = createFlagMesh(saffronMat, goldMat, fw, fh);
+    const flag = createFlagMesh(goldMat, fw, fh);
     flag.group.position.set(x, baseY + height + height * 0.16, z);
     animatedFlags.push(flag);
   }
@@ -260,7 +302,6 @@ function buildRamLallaStatue(parent, floorY, sanctumZ, mats, animatedFlames) {
   const roseMat = new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.65 });
   const rubyMat = new THREE.MeshStandardMaterial({ color: 0xff2b44, emissive: 0xb80f24, emissiveIntensity: 0.35 });
   const emeraldMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.22 });
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xffea70 });
   const haloGlowMat = new THREE.MeshStandardMaterial({
     color: 0xffdf70,
     emissive: 0xffa619,
@@ -299,12 +340,8 @@ function buildRamLallaStatue(parent, floorY, sanctumZ, mats, animatedFlames) {
     dish.scale.set(0.45, 0.18, 0.45);
     dish.position.set(lx, 3.05, 3.15);
     shrine.add(dish);
-    const df = new THREE.Mesh(coneGeo, flameMat);
-    df.scale.set(0.18, 0.48, 0.18);
-    df.position.set(lx, 3.38, 3.15);
-    df.userData.noBatch = true;
-    animatedFlames.push({ mesh: df, baseY: 3.38, phase: sx * 1.4 });
-    shrine.add(df);
+    // Record flame descriptor for single batched InstancedMesh (1 draw call for all 9 flames!)
+    animatedFlames.push({ x: lx, y: floorY + 3.38, z: sanctumZ + 3.15, sx: 0.18, sy: 0.48, phase: sx * 1.4 });
   }
   addBox(shrine, 12.2, 0.78, 1.25, 0, 10.2, -0.7, goldMat, false, false);
 
@@ -569,12 +606,7 @@ function buildRamLallaStatue(parent, floorY, sanctumZ, mats, animatedFlames) {
     cup.scale.set(0.22, 0.1, 0.22);
     cup.position.set(dx, 0.66, 3.55);
     shrine.add(cup);
-    const fl = new THREE.Mesh(coneGeo, flameMat);
-    fl.scale.set(0.1, 0.28, 0.1);
-    fl.position.set(dx, 0.85, 3.55);
-    fl.userData.noBatch = true;
-    animatedFlames.push({ mesh: fl, baseY: 0.85, phase: i * 0.9 });
-    shrine.add(fl);
+    animatedFlames.push({ x: dx, y: floorY + 0.85, z: sanctumZ + 3.55, sx: 0.1, sy: 0.28, phase: i * 0.9 });
   }
 
   // Respectful low brass viewing railing in front of altar
@@ -615,7 +647,7 @@ function addStripedOnionDome(parent, x, baseY, z, radius, height, marbleMat, str
   drum.castShadow = true;
   g.add(drum);
 
-  const dome = new THREE.Mesh(createOnionDomeGeo(radius, height), marbleMat);
+  const dome = new THREE.Mesh(getSharedOnionDomeGeo(radius, height), marbleMat);
   dome.position.y = 2.8;
   dome.castShadow = true;
   g.add(dome);
@@ -651,19 +683,17 @@ export function buildRamMandir(block) {
   const cz = block.cz;
   group.position.set(cx, 0.18, cz);
 
+  const { sharedFlameMat, sharedFlagMat: saffronMat, sharedLandmarkGold: goldMat, sharedLandmarkWater: waterMat } = getSharedMaterials();
   const sandLight = new THREE.MeshStandardMaterial({ color: 0xe6c8a0, roughness: 0.8, flatShading: true });
   const sandMid = new THREE.MeshStandardMaterial({ color: 0xcba175, roughness: 0.84, flatShading: true });
   const sandDark = new THREE.MeshStandardMaterial({ color: 0xa3784e, roughness: 0.88, flatShading: true });
   const marbleCream = new THREE.MeshStandardMaterial({ color: 0xf6f1e7, roughness: 0.54, flatShading: true });
   const marbleAlt = new THREE.MeshStandardMaterial({ color: 0xe2d4bc, roughness: 0.64, flatShading: true });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xffc83b, roughness: 0.24, metalness: 0.74 });
-  const saffronMat = new THREE.MeshStandardMaterial({ color: 0xff6b1a, emissive: 0xd9480f, emissiveIntensity: 0.22, roughness: 0.55 });
   const sanctumGlow = new THREE.MeshStandardMaterial({ color: 0xffdf7a, emissive: 0xffa62b, emissiveIntensity: 0.78, roughness: 0.28 });
   const sanctumRed = new THREE.MeshStandardMaterial({ color: 0xa31c1c, roughness: 0.62 });
   const gardenMat = new THREE.MeshStandardMaterial({ color: 0x6ec653, roughness: 0.94, flatShading: true });
   const foliageMat = new THREE.MeshStandardMaterial({ color: 0x2f8f3b, roughness: 0.85, flatShading: true });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4528, roughness: 0.92, flatShading: true });
-  const waterMat = new THREE.MeshStandardMaterial({ color: 0x2cc2e8, emissive: 0x107da1, emissiveIntensity: 0.14, roughness: 0.16 });
   const marigoldMat = new THREE.MeshStandardMaterial({ color: 0xffa600, roughness: 0.58 });
   const lotusPink = new THREE.MeshStandardMaterial({ color: 0xff7eb6, roughness: 0.5 });
 
@@ -878,17 +908,17 @@ export function buildRamMandir(block) {
   group.add(mainBanner, mainBannerBack, jaiBanner, tilakMesh);
   for (const b of bells) group.add(b);
   for (const f of animatedFlags) group.add(f.group);
-  // Attach dynamic flickering diya flame cones at exact sanctum altar & lamp coordinates!
-  const shrineFlames = animatedFlames.map((fl) => {
-    const worldLocal = fl.mesh.position.clone();
-    worldLocal.y += floorTopY;
-    worldLocal.z += -22.2;
-    const fresh = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({ color: 0xffea70 }));
-    fresh.scale.copy(fl.mesh.scale);
-    fresh.position.copy(worldLocal);
-    group.add(fresh);
-    return { mesh: fresh, baseY: worldLocal.y, phase: fl.phase };
+  // Single batched InstancedMesh for ALL 9 dancing sanctum diya flames (1 draw call!)
+  const flamesInst = new THREE.InstancedMesh(coneGeo, sharedFlameMat, animatedFlames.length);
+  const fDummy = new THREE.Object3D();
+  animatedFlames.forEach((fl, i) => {
+    fDummy.position.set(fl.x, fl.y, fl.z);
+    fDummy.scale.set(fl.sx, fl.sy, fl.sx);
+    fDummy.updateMatrix();
+    flamesInst.setMatrixAt(i, fDummy.matrix);
   });
+  flamesInst.instanceMatrix.needsUpdate = true;
+  group.add(flamesInst);
 
   const colliders = [
     { x: cx, z: cz - halfD + 1.3, halfW: halfW, halfD: 1.8 },
@@ -927,7 +957,8 @@ export function buildRamMandir(block) {
     group,
     bells,
     flags: animatedFlags,
-    flames: shrineFlames,
+    flames: animatedFlames,
+    flamesInst,
     colliders,
     sampleGroundY,
     labelPos: { x: cx, y: 69, z: cz + shikharaZ },
@@ -945,14 +976,13 @@ export function buildJamaMasjid(block) {
   const cz = block.cz;
   group.position.set(cx, 0.18, cz);
 
+  const { sharedLandmarkGold: goldMat, sharedLandmarkWater: waterMat } = getSharedMaterials();
   const redStone = new THREE.MeshStandardMaterial({ color: 0xb24433, roughness: 0.84, flatShading: true });
   const redDark = new THREE.MeshStandardMaterial({ color: 0x8f3326, roughness: 0.88, flatShading: true });
   const marbleWhite = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.48, flatShading: true });
   const marbleGrey = new THREE.MeshStandardMaterial({ color: 0xd8d3c9, roughness: 0.58, flatShading: true });
   const domeStripe = new THREE.MeshStandardMaterial({ color: 0x2c3038, roughness: 0.65 });
   const archVoid = new THREE.MeshStandardMaterial({ color: 0x231a18, roughness: 0.9 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xffc83b, roughness: 0.25, metalness: 0.72 });
-  const waterMat = new THREE.MeshStandardMaterial({ color: 0x29b6f6, emissive: 0x0f7aa8, emissiveIntensity: 0.14, roughness: 0.18 });
 
   const cw = block.w - 4;
   const cd = block.d - 4;

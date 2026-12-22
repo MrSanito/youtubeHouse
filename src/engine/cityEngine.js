@@ -68,9 +68,11 @@ export class CityEngine {
     this.camYawOffset = 0;
     this.camPitch = 0.28;
     this.draggingLook = false;
+    this.lookPointerId = null;
     this.lastPointer = { x: 0, y: 0 };
     this.pointerDownPos = { x: 0, y: 0 };
     this.keys = new Set();
+    this.virtualInput = { forward: 0, turn: 0, up: 0, sprint: false };
 
     // Scratch vectors for drone gliding
     this.droneForward = new THREE.Vector3();
@@ -415,6 +417,10 @@ export class CityEngine {
     this.flyAnim = null;
     this.camYawOffset = 0;
     this.draggingLook = false;
+    this.lookPointerId = null;
+    this.virtualInput.forward = 0;
+    this.virtualInput.turn = 0;
+    this.virtualInput.up = 0;
     soundFX.playMode();
 
     if (nextMode === 'aerial') {
@@ -492,6 +498,25 @@ export class CityEngine {
       this.focusOverview();
     }
     soundFX.playMode();
+  }
+
+  setVirtualInput(partial = {}) {
+    Object.assign(this.virtualInput, partial);
+  }
+
+  triggerJump() {
+    if (this.mode !== 'explore' || this.inCar) return;
+    const gy = this.getActiveGroundY(this.playerPos.x, this.playerPos.z);
+    if (this.playerPos.y <= gy + 0.18) {
+      this.playerVelY = 12.5;
+      soundFX.playPop();
+    }
+  }
+
+  triggerHorn() {
+    if (this.mode !== 'explore') return;
+    soundFX.playHorn();
+    this.confetti.burst(this.carPos.x, 3.2, this.carPos.z, 8, 6);
   }
 
   triggerBoost() {
@@ -619,22 +644,25 @@ export class CityEngine {
     }
   }
 
+  // O(1) ground elevation lookup (uses axis ranges instead of scanning all 225 blocks!)
   getActiveGroundY(x, z) {
-    // Check walkable grand monument staircases & elevated marble halls first!
     for (const lm of this.world.landmarks) {
       const ly = lm.sampleGroundY(x, z);
       if (ly !== null) return ly;
     }
     const rz = this.layout.getRiverCenterZ(x);
-    if (Math.abs(z - rz) < CITY.RIVER_HALF_W + 7.5) return 0.31; // Bridge deck
-    for (const b of this.layout.blocks) {
-      if (b.type === 'river') continue;
-      if (x >= b.xMin && x <= b.xMax && z >= b.zMin && z <= b.zMax) {
-        if (b.type === 'plaza' || b.type === 'north_plaza') return 0.38;
-        return 0.22; // Sidewalk / block lawn
-      }
+    if (Math.abs(z - rz) < CITY.RIVER_HALF_W + 7.5) return 0.31;
+    const cp = this.layout.centerPlaza;
+    const np = this.layout.northPlaza;
+    if (cp && x >= cp.xMin && x <= cp.xMax && z >= cp.zMin && z <= cp.zMax) return 0.38;
+    if (np && x >= np.xMin && x <= np.xMax && z >= np.zMin && z <= np.zMax) return 0.38;
+    // Fast axis range check for sidewalks vs road asphalt
+    const inX = this.layout.xAxis.blockRanges.some((r) => x >= r.min && x <= r.max);
+    if (inX) {
+      const inZ = this.layout.zAxis.blockRanges.some((r) => z >= r.min && z <= r.max);
+      if (inZ) return 0.22;
     }
-    return 0.14; // Road asphalt
+    return 0.14;
   }
 
   bindEvents() {
@@ -659,7 +687,10 @@ export class CityEngine {
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.lastPointer = { x: e.clientX, y: e.clientY };
       if (this.mode !== 'aerial') {
-        this.draggingLook = true;
+        if (this.lookPointerId === null) {
+          this.lookPointerId = e.pointerId;
+          this.draggingLook = true;
+        }
       } else {
         this.flyAnim = null;
         dom.style.cursor = 'grabbing';
@@ -673,18 +704,21 @@ export class CityEngine {
     dom.addEventListener('wheel', this.onWheel, { passive: true });
 
     this.onPointerMove = (e) => {
-      if (this.draggingLook && this.mode !== 'aerial') {
+      if (this.draggingLook && this.mode !== 'aerial' && e.pointerId === this.lookPointerId) {
         const dx = e.clientX - this.lastPointer.x;
         const dy = e.clientY - this.lastPointer.y;
-        this.camYawOffset -= dx * 0.006;
-        this.camPitch = Math.max(0.1, Math.min(0.95, this.camPitch + dy * 0.005));
+        this.camYawOffset -= dx * 0.0065;
+        this.camPitch = Math.max(0.08, Math.min(0.95, this.camPitch + dy * 0.0055));
         this.lastPointer = { x: e.clientX, y: e.clientY };
       }
     };
     window.addEventListener('pointermove', this.onPointerMove);
 
     this.onPointerUp = (e) => {
-      this.draggingLook = false;
+      if (e.pointerId === this.lookPointerId) {
+        this.draggingLook = false;
+        this.lookPointerId = null;
+      }
       if (this.mode === 'aerial') {
         dom.style.cursor = 'grab';
       }
@@ -694,6 +728,7 @@ export class CityEngine {
       }
     };
     window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
 
     this.onKeyDown = (e) => {
       const tag = e.target?.tagName;
@@ -819,10 +854,12 @@ export class CityEngine {
   }
 
   updateExplore(dt) {
-    const f = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
-              (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-    const turn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
-                 (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+    const keyF = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+                 (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const keyTurn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
+                    (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+    const f = Math.abs(this.virtualInput.forward) > 0.08 ? this.virtualInput.forward : keyF;
+    const turn = Math.abs(this.virtualInput.turn) > 0.08 ? this.virtualInput.turn : keyTurn;
     const boostMult = this.boostTimer > 0 ? 1.75 : 1.0;
 
     if (this.inCar) {
@@ -865,14 +902,14 @@ export class CityEngine {
       }
       this.camera.lookAt(this.carPos.x, this.carPos.y + 2.0, this.carPos.z);
     } else {
-      const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.85 : 1.0;
+      const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualInput.sprint ? 1.85 : 1.0;
       const moveSpeed = 12.5 * sprint * boostMult;
       if (turn !== 0) this.playerYaw += turn * 2.7 * dt;
-      const moving = f !== 0;
+      const moving = Math.abs(f) > 0.08;
       if (moving) {
         this.playerPos.x += Math.sin(this.playerYaw) * f * moveSpeed * dt;
         this.playerPos.z += Math.cos(this.playerYaw) * f * moveSpeed * dt;
-        this.playerSpeed = moveSpeed;
+        this.playerSpeed = Math.abs(f) * moveSpeed;
       } else {
         this.playerSpeed = 0;
       }
@@ -906,12 +943,15 @@ export class CityEngine {
   }
 
   updateHelicopter(dt) {
-    const f = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
-              (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-    const turn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
-                 (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
-    const up = (this.keys.has('KeyE') || this.keys.has('Space') ? 1 : 0) -
-               (this.keys.has('KeyQ') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1 : 0);
+    const keyF = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+                 (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const keyTurn = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) -
+                    (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+    const keyUp = (this.keys.has('KeyE') || this.keys.has('Space') ? 1 : 0) -
+                  (this.keys.has('KeyQ') || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1 : 0);
+    const f = Math.abs(this.virtualInput.forward) > 0.08 ? this.virtualInput.forward : keyF;
+    const turn = Math.abs(this.virtualInput.turn) > 0.08 ? this.virtualInput.turn : keyTurn;
+    const up = this.virtualInput.up !== 0 ? this.virtualInput.up : keyUp;
     const boostMult = this.boostTimer > 0 ? 1.8 : 1.0;
 
     this.heliYaw += turn * 1.9 * dt;
@@ -1090,6 +1130,7 @@ export class CityEngine {
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);

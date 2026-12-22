@@ -11,6 +11,7 @@ import {
 import { getCityLayout } from '@/lib/cityLayout';
 import { soundFX } from '@/lib/audio';
 import { CityEngine } from '@/engine/cityEngine';
+import MobileControls from './MobileControls';
 
 const EMOJIS = ['👋', '❤️', '😂', '🎉', '🔥', '🎆'];
 
@@ -522,6 +523,8 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
               ? 'WASD / Arrows Fly · E / Space Up · Q / Shift Down · Drag to Look'
               : 'WASD / Arrows Move · Shift Sprint · Space Jump · E Car · H Horn · Drag to Look'}
           </div>
+
+          <MobileControls mode={mode} inCar={inCar} engineRef={engineRef} />
 
           <div className="hud-right-actions">
             <button className="round-btn" title="Central Plaza" onClick={() => engineRef.current?.teleportHome()}>

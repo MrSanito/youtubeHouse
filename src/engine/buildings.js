@@ -699,28 +699,23 @@ function buildLevel5(group, pal, mats, seed) {
 
 // Merges child meshes that share the same material into one draw call each,
 // dramatically cutting WebGL draw calls while keeping 100% identical visuals.
-function mergePositionsAndNormals(meshes) {
+function mergePositionsAndNormals(entries) {
   let totalVerts = 0;
   const prepared = [];
-  const tempMat = new THREE.Matrix4();
   const normalMat = new THREE.Matrix3();
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
 
-  for (const mesh of meshes) {
-    const src = mesh.geometry;
+  for (const item of entries) {
+    const src = item.geo;
     const posAttr = src.getAttribute('position');
     if (!posAttr) continue;
-
-    if (mesh.matrixAutoUpdate) mesh.updateMatrix();
-    tempMat.copy(mesh.matrix);
-    normalMat.getNormalMatrix(tempMat);
 
     const index = src.getIndex();
     const normAttr = src.getAttribute('normal');
     const count = index ? index.count : posAttr.count;
     totalVerts += count;
-    prepared.push({ posAttr, normAttr, index, count, tempMat: tempMat.clone(), normalMat: normalMat.clone() });
+    prepared.push({ posAttr, normAttr, index, count, m: item.matrix });
   }
 
   if (!totalVerts) return null;
@@ -730,7 +725,8 @@ function mergePositionsAndNormals(meshes) {
   let cursor = 0;
 
   for (const item of prepared) {
-    const { posAttr, normAttr, index, count, tempMat: m, normalMat: nm } = item;
+    const { posAttr, normAttr, index, count, m } = item;
+    normalMat.getNormalMatrix(m);
     for (let i = 0; i < count; i++) {
       const vi = index ? index.getX(i) : i;
       v.fromBufferAttribute(posAttr, vi).applyMatrix4(m);
@@ -739,7 +735,7 @@ function mergePositionsAndNormals(meshes) {
       positions[cursor + 2] = v.z;
 
       if (normAttr) {
-        n.fromBufferAttribute(normAttr, vi).applyMatrix3(nm).normalize();
+        n.fromBufferAttribute(normAttr, vi).applyMatrix3(normalMat).normalize();
       } else {
         n.set(0, 1, 0);
       }
@@ -761,35 +757,28 @@ export function batchGroupByMaterial(rootGroup, castShadowFlag = true) {
   rootGroup.updateMatrixWorld(true);
   const invRoot = new THREE.Matrix4().copy(rootGroup.matrixWorld).invert();
   const buckets = new Map();
-  const toRemove = [];
+  let meshCount = 0;
 
   rootGroup.traverse((obj) => {
     if (!obj.isMesh || obj.userData?.noBatch) return;
     const mat = obj.material;
     if (!mat) return;
-    // Compute mesh matrix relative to rootGroup
-    const clone = new THREE.Mesh(obj.geometry, mat);
-    clone.matrixAutoUpdate = false;
-    clone.matrix.copy(invRoot).multiply(obj.matrixWorld);
-    clone.castShadow = obj.castShadow;
-    clone.receiveShadow = obj.receiveShadow;
-
+    const matrix = new THREE.Matrix4().copy(invRoot).multiply(obj.matrixWorld);
     const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
-    if (!buckets.has(key)) buckets.set(key, { mat, castShadow: obj.castShadow, receiveShadow: obj.receiveShadow, meshes: [] });
-    buckets.get(key).meshes.push(clone);
-    toRemove.push(obj);
+    if (!buckets.has(key)) buckets.set(key, { mat, castShadow: obj.castShadow, receiveShadow: obj.receiveShadow, entries: [] });
+    buckets.get(key).entries.push({ geo: obj.geometry, matrix });
+    meshCount += 1;
   });
 
-  if (toRemove.length <= buckets.size) return rootGroup;
+  if (meshCount <= buckets.size) return rootGroup;
 
-  // Clear old unbatched hierarchy (except noBatch nodes)
   for (let i = rootGroup.children.length - 1; i >= 0; i--) {
     const ch = rootGroup.children[i];
     if (!ch.userData?.noBatch) rootGroup.remove(ch);
   }
 
   for (const bucket of buckets.values()) {
-    const mergedGeo = mergePositionsAndNormals(bucket.meshes);
+    const mergedGeo = mergePositionsAndNormals(bucket.entries);
     if (!mergedGeo) continue;
     const m = new THREE.Mesh(mergedGeo, bucket.mat);
     m.castShadow = castShadowFlag && bucket.castShadow;
