@@ -1002,6 +1002,7 @@ export class CityEngine {
 
       this.car.group.position.copy(this.carPos);
       this.car.group.rotation.y = this.carYaw;
+      this.car.setSteerAngle?.(turn * 0.42);
       for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.4;
 
       this.playerPos.copy(this.carPos);
@@ -1074,7 +1075,13 @@ export class CityEngine {
 
       this.avatar.group.position.copy(this.playerPos);
       this.avatar.group.rotation.y = this.playerYaw;
-      const swing = moving ? Math.sin(this.elapsed * (sprint > 1 ? 14 : 9.5)) * 0.55 : 0;
+      const swingRate = sprint > 1 ? 13.5 : 9.2;
+      const swing = moving ? Math.sin(this.elapsed * swingRate) * 0.58 : 0;
+      const bounce = moving ? Math.abs(Math.sin(this.elapsed * swingRate)) * 0.08 : Math.sin(this.elapsed * 2.4) * 0.025;
+      if (this.avatar.bodyRoot) {
+        this.avatar.bodyRoot.position.y = bounce;
+        this.avatar.bodyRoot.rotation.x = moving ? (sprint > 1 ? 0.14 : 0.06) : 0;
+      }
       this.avatar.legL.rotation.x = swing;
       this.avatar.legR.rotation.x = -swing;
       this.avatar.armL.rotation.x = -swing * 0.85;
