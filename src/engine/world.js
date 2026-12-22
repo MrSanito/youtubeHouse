@@ -12,11 +12,68 @@ import * as THREE from 'three';
 import { CITY } from '@/lib/cityLayout';
 import { buildCentralPlaza, buildNorthRiverPlaza, buildParkBlock } from './buildings';
 import { buildJamaMasjid, buildRamMandir } from './landmarks';
+import {
+  createAsphaltTexture,
+  createGrassTexture,
+  createSidewalkTexture,
+  createSkyDome,
+  createSoftShadowTexture,
+  createStoneWallTexture,
+  createWaterShimmerTexture,
+} from './textures';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 7);
+const tireCylGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
+const sphereSmoothGeo = new THREE.SphereGeometry(1, 10, 8);
+const capTorsoGeo = new THREE.CapsuleGeometry(0.32, 0.44, 3, 6);
+const shadowPlaneGeo = new THREE.PlaneGeometry(1, 1);
+shadowPlaneGeo.rotateX(-Math.PI / 2);
 const icosaGeo = new THREE.IcosahedronGeometry(1, 0);
 const cloudPuffGeo = new THREE.SphereGeometry(1, 8, 6); // Smooth & 70% fewer tris!
+
+function createTrafficBodyGeo() {
+  const s = new THREE.Shape();
+  // Side silhouette in (z, y): front nose = +2.15, rear = -2.15
+  s.moveTo(-2.08, 0.38);
+  s.lineTo(-2.15, 0.72);
+  s.lineTo(-2.08, 1.06);
+  s.lineTo(-1.75, 1.14);
+  s.lineTo(1.12, 1.12);
+  s.lineTo(1.98, 0.94);
+  s.lineTo(2.16, 0.74);
+  s.lineTo(2.12, 0.4);
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 1.76,
+    bevelEnabled: true,
+    bevelThickness: 0.14,
+    bevelSize: 0.08,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -0.88);
+  geo.rotateY(-Math.PI / 2); // Maps +X profile front to +Z world nose!
+  return geo;
+}
+
+function createTrafficCabGeo() {
+  const s = new THREE.Shape();
+  s.moveTo(-1.32, 1.04);
+  s.lineTo(-0.84, 1.62);
+  s.lineTo(0.28, 1.66);
+  s.lineTo(0.98, 1.04);
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 1.5,
+    bevelEnabled: true,
+    bevelThickness: 0.1,
+    bevelSize: 0.05,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.75);
+  geo.rotateY(-Math.PI / 2);
+  return geo;
+}
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -85,11 +142,19 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const mTemp = new THREE.Matrix4();
   const mPart = new THREE.Matrix4();
 
+  // Procedural cached textures (1x upload, huge leap in asphalt/grass/sidewalk/water/stone realism!)
+  const asphaltTex = createAsphaltTexture();
+  const sidewalkTex = createSidewalkTexture();
+  const grassTex = createGrassTexture();
+  const stoneWallTex = createStoneWallTexture();
+  const waterTex = createWaterShimmerTexture();
+  const softShadowTex = createSoftShadowTexture();
+
   // Shared materials (with polygonOffset where needed so layers are 100% Z-fight-free at any zoom!)
   const groundMat = new THREE.MeshStandardMaterial({
-    color: 0x95de68,
+    map: grassTex,
+    color: 0xffffff,
     roughness: 0.96,
-    flatShading: true,
     polygonOffset: true,
     polygonOffsetFactor: 4,
     polygonOffsetUnits: 4,
@@ -102,16 +167,16 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3c434b, roughness: 0.92, flatShading: true });
+  const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, color: 0xffffff, roughness: 0.9 });
   const asphaltZMat = new THREE.MeshStandardMaterial({
-    color: 0x3f464f,
-    roughness: 0.92,
-    flatShading: true,
+    map: asphaltTex,
+    color: 0xf4f6f8,
+    roughness: 0.9,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e6, roughness: 0.88, flatShading: true });
+  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTex, color: 0xffffff, roughness: 0.86 });
   const yellowDashMat = new THREE.MeshStandardMaterial({
     color: 0xf4c430,
     roughness: 0.72,
@@ -127,13 +192,19 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     polygonOffsetUnits: -2,
   });
   const riverMat = new THREE.MeshStandardMaterial({
-    color: 0x1ea6fa,
+    map: waterTex,
+    color: 0xffffff,
     emissive: 0x0b73c9,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.2,
     roughness: 0.14,
-    metalness: 0.22,
-    flatShading: true,
+    metalness: 0.26,
     side: THREE.DoubleSide,
+  });
+  const softShadowMat = new THREE.MeshBasicMaterial({
+    map: softShadowTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.82,
   });
   const riverFoamMat = new THREE.MeshStandardMaterial({
     color: 0xe3f6ff,
@@ -155,9 +226,21 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const archMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42, flatShading: true });
   const archRedMat = new THREE.MeshStandardMaterial({ color: 0xff4e3a, roughness: 0.38, flatShading: true });
   const cableMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4, metalness: 0.5 });
-  const wallBaseMat = new THREE.MeshStandardMaterial({ color: 0xf5f3ee, roughness: 0.84, flatShading: true });
-  const wallCapMat = new THREE.MeshStandardMaterial({ color: 0xff5a45, roughness: 0.6, flatShading: true });
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd8dee4, roughness: 0.8, flatShading: true });
+  const wallBaseMat = new THREE.MeshStandardMaterial({
+    map: stoneWallTex,
+    color: 0xffffff,
+    roughness: 0.84,
+  });
+  const wallPlinthMat = new THREE.MeshStandardMaterial({ color: 0x626b75, roughness: 0.88, flatShading: true });
+  const wallCapMat = new THREE.MeshStandardMaterial({ color: 0x3c4652, roughness: 0.62, metalness: 0.2 });
+  const ironFenceMat = new THREE.MeshStandardMaterial({ color: 0x252c35, roughness: 0.42, metalness: 0.75 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0xd9d3c9, roughness: 0.78, flatShading: true });
+  const globeWarmMat = new THREE.MeshStandardMaterial({
+    color: 0xfff8dd,
+    emissive: 0xffcf70,
+    emissiveIntensity: 0.42,
+    roughness: 0.18,
+  });
   const hillMat1 = new THREE.MeshStandardMaterial({ color: 0x7cc859, roughness: 0.96, flatShading: true });
   const hillMat2 = new THREE.MeshStandardMaterial({ color: 0x6cb84b, roughness: 0.96, flatShading: true });
   const cloudTopMat = new THREE.MeshStandardMaterial({
@@ -203,7 +286,10 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   ground.matrixAutoUpdate = false;
   worldGroup.add(ground);
 
-  // 1b. Radiant Sky Sun (visible disc + golden corona + delicate rays, follows camera horizon!)
+  // 1b. Atmospheric Daylight Sky Dome + Radiant Sky Sun (visible gradient + golden solar scattering!)
+  const skyDome = createSkyDome(new THREE.Vector3(390, 165, -560));
+  scene.add(skyDome.mesh);
+
   const sunGroup = new THREE.Group();
   const sunCore = new THREE.Mesh(
     new THREE.SphereGeometry(85, 18, 14),
@@ -239,6 +325,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   function updateSunVisual(cameraPos, sunOffsetVec) {
     sunDirScratch.copy(sunOffsetVec).normalize();
     sunGroup.position.copy(cameraPos).addScaledVector(sunDirScratch, 2900);
+    skyDome.mesh.position.copy(cameraPos);
+    skyDome.uniforms.uSunDir.value.copy(sunDirScratch);
   }
 
   // 2. Elongated curvy middle river extending ±11,000 units till eternity
@@ -263,6 +351,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
 
   function makeRibbonGeo(pts, halfWidth, yLevel) {
     const positions = [];
+    const uvs = [];
     const indices = [];
     for (let i = 0; i < pts.length; i++) {
       const p = pts[i];
@@ -275,6 +364,8 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       const nz = tx / len;
       positions.push(p.x + nx * halfWidth, yLevel, p.z + nz * halfWidth);
       positions.push(p.x - nx * halfWidth, yLevel, p.z - nz * halfWidth);
+      // U runs along river length so shimmering caustic texture scrolls cleanly along S-curves!
+      uvs.push(p.x * 0.032, 0, p.x * 0.032, 1);
       if (i < pts.length - 1) {
         const a = i * 2;
         // Counter-clockwise winding when viewed from +Y so river & bank normals face straight UP!
@@ -283,6 +374,7 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
     return geo;
@@ -504,38 +596,119 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   addInst(archGeo, archMat, archWhiteMats, true, false);
   addInst(archGeo, archRedMat, archRedMats, true, false);
 
-  // 5. Outer city perimeter boundary wall (instanced)
+  // 5. Realistic Architectural Perimeter Boundary Wall:
+  // Concrete plinth course + ashlar stone wall panels + wrought-iron upper security fence +
+  // slate coping cap + fluted pillars topped with warm lantern globes + 4 grand entry gate portals!
   const boundaryPad = 5.5;
   const bxMin = layout.minX - boundaryPad;
   const bxMax = layout.maxX + boundaryPad;
   const bzMin = layout.minZ - boundaryPad;
   const bzMax = layout.maxZ + boundaryPad;
 
+  const plinthMats = [];
   const wallMats = [];
   const capMats = [];
+  const fenceRailMats = [];
+  const fencePicketMats = [];
   const pillarMats = [];
+  const pillarCapMats = [];
+  const globeMats = [];
+  const gateBeamMats = [];
+  const gateAccentMats = [];
+
   function addWallSegment(cx, cz, lenX, lenZ) {
-    dummy.position.set(cx, 1.35, cz);
+    const isX = lenX >= lenZ;
+    const len = isX ? lenX : lenZ;
+    const wallT = 1.2;
+
+    // Darker stone plinth base course
+    dummy.position.set(cx, 0.35, cz);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(lenX, 2.7, lenZ);
+    dummy.scale.set(isX ? len : wallT + 0.35, 0.72, isX ? wallT + 0.35 : len);
+    dummy.updateMatrix();
+    plinthMats.push(dummy.matrix.clone());
+
+    // Ashlar stone main wall course
+    dummy.position.set(cx, 1.48, cz);
+    dummy.scale.set(isX ? len : wallT, 1.65, isX ? wallT : len);
     dummy.updateMatrix();
     wallMats.push(dummy.matrix.clone());
 
-    dummy.position.set(cx, 2.85, cz);
-    dummy.scale.set(lenX + 0.35, 0.38, lenZ + 0.35);
+    // Crisp dark slate coping ledge
+    dummy.position.set(cx, 2.42, cz);
+    dummy.scale.set(isX ? len : wallT + 0.42, 0.28, isX ? wallT + 0.42 : len);
     dummy.updateMatrix();
     capMats.push(dummy.matrix.clone());
 
-    const isX = lenX >= lenZ;
-    const len = isX ? lenX : lenZ;
-    const steps = Math.max(1, Math.round(len / 32));
+    // Upper wrought-iron horizontal rails
+    for (const fy of [3.42, 4.08]) {
+      dummy.position.set(cx, fy, cz);
+      dummy.scale.set(isX ? len : 0.14, 0.14, isX ? 0.14 : len);
+      dummy.updateMatrix();
+      fenceRailMats.push(dummy.matrix.clone());
+    }
+
+    // Fluted/stepped concrete pillars + slate cap + glowing warm lantern globe
+    const steps = Math.max(1, Math.round(len / 36));
     for (let i = 0; i <= steps; i++) {
       const t = i / steps - 0.5;
-      dummy.position.set(isX ? cx + t * len : cx, 1.9, isX ? cz : cz + t * len);
-      dummy.scale.set(2.05, 3.85, 2.05);
+      const px = isX ? cx + t * len : cx;
+      const pz = isX ? cz : cz + t * len;
+      dummy.position.set(px, 2.15, pz);
+      dummy.scale.set(2.25, 4.35, 2.25);
       dummy.updateMatrix();
       pillarMats.push(dummy.matrix.clone());
+
+      dummy.position.set(px, 4.46, pz);
+      dummy.scale.set(2.65, 0.3, 2.65);
+      dummy.updateMatrix();
+      pillarCapMats.push(dummy.matrix.clone());
+
+      dummy.position.set(px, 4.92, pz);
+      dummy.scale.setScalar(0.42);
+      dummy.updateMatrix();
+      globeMats.push(dummy.matrix.clone());
     }
+
+    // Vertical wrought-iron fence pickets (spaced cleanly for ultra-low draw count)
+    const picketStep = isLowEnd ? 5.5 : 3.4;
+    const pCount = Math.floor(len / picketStep);
+    for (let i = 1; i < pCount; i++) {
+      const t = i / pCount - 0.5;
+      dummy.position.set(isX ? cx + t * len : cx, 3.3, isX ? cz : cz + t * len);
+      dummy.scale.set(0.14, 1.55, 0.14);
+      dummy.updateMatrix();
+      fencePicketMats.push(dummy.matrix.clone());
+    }
+  }
+
+  function addBoundaryGate(cx, cz, spanX) {
+    // Tall stone twin pylons + grand steel/crimson overhead portal lintel!
+    for (const s of [-1, 1]) {
+      const px = spanX ? cx + s * 22 : cx;
+      const pz = spanX ? cz : cz + s * 22;
+      dummy.position.set(px, 5.2, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(4.4, 10.4, 4.4);
+      dummy.updateMatrix();
+      pillarMats.push(dummy.matrix.clone());
+      dummy.position.set(px, 10.7, pz);
+      dummy.scale.set(5.2, 0.7, 5.2);
+      dummy.updateMatrix();
+      pillarCapMats.push(dummy.matrix.clone());
+      dummy.position.set(px, 11.45, pz);
+      dummy.scale.setScalar(0.75);
+      dummy.updateMatrix();
+      globeMats.push(dummy.matrix.clone());
+    }
+    dummy.position.set(cx, 9.2, cz);
+    dummy.scale.set(spanX ? 46 : 3.2, 1.4, spanX ? 3.2 : 46);
+    dummy.updateMatrix();
+    gateBeamMats.push(dummy.matrix.clone());
+    dummy.position.set(cx, 9.95, cz);
+    dummy.scale.set(spanX ? 46.8 : 3.6, 0.45, spanX ? 3.6 : 46.8);
+    dummy.updateMatrix();
+    gateAccentMats.push(dummy.matrix.clone());
   }
 
   addWallSegment(0, bzMin, bxMax - bxMin, 1.25);
@@ -551,9 +724,21 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     addWallSegment(bxMin, riverGapHalf + southEdgeLen / 2, 1.25, southEdgeLen);
     addWallSegment(bxMax, riverGapHalf + southEdgeLen / 2, 1.25, southEdgeLen);
   }
+
+  // Grand gateway portals at North & South center boundary axes!
+  addBoundaryGate(0, bzMin, true);
+  addBoundaryGate(0, bzMax, true);
+
+  addInst(boxGeo, wallPlinthMat, plinthMats, false, true);
   addInst(boxGeo, wallBaseMat, wallMats, true, true);
-  addInst(boxGeo, wallCapMat, capMats, false, false);
-  addInst(boxGeo, pillarMat, pillarMats, true, false);
+  addInst(boxGeo, wallCapMat, capMats, false, true);
+  addInst(boxGeo, ironFenceMat, fenceRailMats, false, false);
+  addInst(boxGeo, ironFenceMat, fencePicketMats, false, false);
+  addInst(boxGeo, pillarMat, pillarMats, true, true);
+  addInst(boxGeo, wallCapMat, pillarCapMats, false, false);
+  addInst(sphereSmoothGeo, globeWarmMat, globeMats, false, false);
+  addInst(boxGeo, wallCapMat, gateBeamMats, true, true);
+  addInst(boxGeo, mats.ytRed, gateAccentMats, false, false);
 
   // 6. Instanced yellow lane dashes & white crosswalks
   const dashMatrices = [];
@@ -1022,20 +1207,47 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
   const cloudUnderInst = new THREE.InstancedMesh(cloudPuffGeo, cloudUnderMat, cloudUnderOffsets.length);
   worldGroup.add(cloudTopInst, cloudUnderInst);
 
-  // 11. INSTANCED Traffic Vehicles (5 draw calls total!)
+  // 11. REALISTIC INSTANCED Traffic Vehicles (beveled sedan body, tinted greenhouse, alloy rims,
+  // glowing headlights + RED taillight bars, contact ground shadows — still just ~8 draw calls!)
   const carCount = isLowEnd ? 40 : 72;
   const traffic = [];
-  const trafficColors = [0xff4040, 0xfbbf24, 0x2a8cff, 0x16b877, 0xf97316, 0x8b5cf6, 0xf8fafc, 0xec4899];
-  const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.38, metalness: 0.16, flatShading: true });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.9 });
+  const trafficColors = [
+    0xd92638, 0xe89d0c, 0x1d6fe0, 0x149d68, 0xe05d16, 0x6f42c1, 0xedf2f7, 0x2a313c, 0x0f8a9c, 0xba275c,
+  ];
+  const carBodyMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.28,
+    metalness: 0.42,
+  });
+  const carGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x1c2e3f,
+    roughness: 0.08,
+    metalness: 0.78,
+  });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.92 });
+  const rimSilverMat = new THREE.MeshStandardMaterial({ color: 0xe6ecf2, roughness: 0.2, metalness: 0.88 });
   const headLightMat = new THREE.MeshBasicMaterial({ color: 0xfff8d6 });
+  const tailLightMat = new THREE.MeshBasicMaterial({ color: 0xff2828 });
 
-  const carBodyInst = new THREE.InstancedMesh(boxGeo, carBodyMat, carCount);
+  const carBodyGeo = createTrafficBodyGeo();
+  const carCabGeo = createTrafficCabGeo();
+  const carBodyInst = new THREE.InstancedMesh(carBodyGeo, carBodyMat, carCount);
   carBodyInst.castShadow = !isLowEnd;
-  const carCabInst = new THREE.InstancedMesh(boxGeo, mats.glassRail, carCount);
-  const carBumperInst = new THREE.InstancedMesh(boxGeo, mats.steel, carCount);
-  const carWheelInst = new THREE.InstancedMesh(cylGeo, tireMat, carCount * 4);
+  carBodyInst.frustumCulled = false;
+  const carCabInst = new THREE.InstancedMesh(carCabGeo, carGlassMat, carCount);
+  carCabInst.frustumCulled = false;
+  const carBumperInst = new THREE.InstancedMesh(boxGeo, ironFenceMat, carCount);
+  carBumperInst.frustumCulled = false;
+  const carWheelInst = new THREE.InstancedMesh(tireCylGeo, tireMat, carCount * 4);
+  carWheelInst.frustumCulled = false;
+  const carRimInst = new THREE.InstancedMesh(tireCylGeo, rimSilverMat, carCount * 4);
+  carRimInst.frustumCulled = false;
   const carLightInst = new THREE.InstancedMesh(boxGeo, headLightMat, carCount * 2);
+  carLightInst.frustumCulled = false;
+  const carTailInst = new THREE.InstancedMesh(boxGeo, tailLightMat, carCount);
+  carTailInst.frustumCulled = false;
+  const carShadowInst = new THREE.InstancedMesh(shadowPlaneGeo, softShadowMat, carCount);
+  carShadowInst.frustumCulled = false;
 
   // Traffic strictly uses Grand Avenues & non-landmark roads so zero cars clip landmarks!
   const freeRoadsZ = layout.roadsZ.filter((r) => !landmarkBlocks.some((lm) => r.center > lm.zMin && r.center < lm.zMax));
@@ -1056,8 +1268,9 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     const maxBound = isHoriz ? layout.maxX : layout.maxZ;
     traffic.push({
       radius: isVan ? 2.3 : 2.0,
-      len: isVan ? 4.8 : isSuv ? 4.4 : 4.2,
-      bodyH: isVan ? 1.55 : isSuv ? 1.05 : 0.88,
+      lenScale: isVan ? 1.12 : isSuv ? 1.06 : 1.0,
+      hScale: isVan ? 1.24 : isSuv ? 1.1 : 1.0,
+      wScale: isVan ? 1.08 : isSuv ? 1.04 : 1.0,
       isVan,
       isSuv,
       x: 0,
@@ -1076,7 +1289,51 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     });
   }
   if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
-  worldGroup.add(carBodyInst, carCabInst, carBumperInst, carWheelInst, carLightInst);
+  worldGroup.add(carShadowInst, carBodyInst, carCabInst, carBumperInst, carWheelInst, carRimInst, carLightInst, carTailInst);
+
+  // 11b. Drifting Wooden Riverboats along the curvy elongated river!
+  const boatCount = isLowEnd ? 8 : 12;
+  const boatHullMat = new THREE.MeshStandardMaterial({ color: 0x8b4a26, roughness: 0.78, flatShading: true });
+  const boatCanopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
+  const boatHullInst = new THREE.InstancedMesh(boxGeo, boatHullMat, boatCount);
+  const boatCanopyInst = new THREE.InstancedMesh(boxGeo, boatCanopyMat, boatCount);
+  boatHullInst.frustumCulled = false;
+  boatCanopyInst.frustumCulled = false;
+  const boats = [];
+  const canopyColors = [0xff5a45, 0xfbbf24, 0x0ea5e9, 0x10b981, 0xf8fafc];
+  for (let i = 0; i < boatCount; i++) {
+    boatCanopyInst.setColorAt(i, tmpColor.setHex(canopyColors[i % canopyColors.length]));
+    boats.push({
+      x: -1400 + rand() * 2800,
+      zOff: (rand() - 0.5) * 8.5,
+      dir: i % 2 === 0 ? 1 : -1,
+      speed: 4.5 + rand() * 4.5,
+      phase: rand() * Math.PI * 2,
+    });
+  }
+  if (boatCanopyInst.instanceColor) boatCanopyInst.instanceColor.needsUpdate = true;
+  worldGroup.add(boatHullInst, boatCanopyInst);
+
+  // 11c. Soaring white birds circling lazily above the river & sacred landmarks (1 InstancedMesh!)
+  const birdCount = isLowEnd ? 14 : 24;
+  const birdMat = new THREE.MeshBasicMaterial({ color: 0xfefefe, side: THREE.DoubleSide });
+  const birdWingInst = new THREE.InstancedMesh(boxGeo, birdMat, birdCount * 2);
+  birdWingInst.frustumCulled = false;
+  const birds = [];
+  for (let i = 0; i < birdCount; i++) {
+    const cx = i % 3 === 0 ? layout.landmarks.ramMandir.cx : i % 3 === 1 ? layout.landmarks.jamaMasjid.cx : (rand() - 0.5) * 900;
+    const cz = i % 3 === 0 ? layout.landmarks.ramMandir.cz : i % 3 === 1 ? layout.landmarks.jamaMasjid.cz : (rand() - 0.5) * 160;
+    birds.push({
+      cx,
+      cz,
+      r: 35 + rand() * 85,
+      y: 48 + rand() * 48,
+      angle: rand() * Math.PI * 2,
+      speed: 0.25 + rand() * 0.25,
+      phase: rand() * Math.PI * 2,
+    });
+  }
+  worldGroup.add(birdWingInst);
 
   // 12. INSTANCED 220/120 Articulated Walking People (5 draw calls total instead of 1,540!)
   const people = [];
@@ -1219,12 +1476,13 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     });
   }
 
-  const pMatBase = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
-  const pTorsoInst = new THREE.InstancedMesh(boxGeo, pMatBase, people.length);
-  const pHeadInst = new THREE.InstancedMesh(boxGeo, pMatBase, people.length);
-  const pCapInst = new THREE.InstancedMesh(boxGeo, pMatBase, people.length);
+  const pMatBase = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
+  const pTorsoInst = new THREE.InstancedMesh(capTorsoGeo, pMatBase, people.length);
+  const pHeadInst = new THREE.InstancedMesh(sphereSmoothGeo, pMatBase, people.length);
+  const pCapInst = new THREE.InstancedMesh(sphereSmoothGeo, pMatBase, people.length);
   const pLegInst = new THREE.InstancedMesh(boxGeo, pMatBase, people.length * 2);
   const pArmInst = new THREE.InstancedMesh(boxGeo, pMatBase, people.length * 2);
+  const pShadowInst = new THREE.InstancedMesh(shadowPlaneGeo, softShadowMat, people.length);
 
   people.forEach((p, i) => {
     pTorsoInst.setColorAt(i, tmpColor.setHex(p.shirt));
@@ -1235,8 +1493,9 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
     pArmInst.setColorAt(i * 2, tmpColor.setHex(p.shirt));
     pArmInst.setColorAt(i * 2 + 1, tmpColor.setHex(p.shirt));
   });
-  for (const inst of [pTorsoInst, pHeadInst, pCapInst, pLegInst, pArmInst]) {
+  for (const inst of [pShadowInst, pTorsoInst, pHeadInst, pCapInst, pLegInst, pArmInst]) {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.frustumCulled = false;
     worldGroup.add(inst);
   }
 
@@ -1280,6 +1539,52 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       }
       ramMandir.flamesInst.instanceMatrix.needsUpdate = true;
     }
+
+    // Scroll flowing river caustic texture seamlessly along the curvy river!
+    waterTex.offset.x = (elapsed * 0.045) % 1;
+
+    // Update drifting wooden riverboats gently bobbing down S-curves!
+    for (let i = 0; i < boats.length; i++) {
+      const b = boats[i];
+      b.x += b.dir * b.speed * dt;
+      if (b.x > 1650) b.x = -1650;
+      if (b.x < -1650) b.x = 1650;
+      const rz = layout.getRiverCenterZ(b.x);
+      const dz = layout.getRiverCenterZ(b.x + 3) - rz;
+      const yaw = -Math.atan2(dz, 3) + (b.dir < 0 ? Math.PI : 0);
+      const bob = Math.sin(elapsed * 2.2 + b.phase) * 0.06;
+      euler.set(Math.sin(elapsed * 1.8 + b.phase) * 0.03, yaw, 0);
+      qTemp.setFromEuler(euler);
+      vPos.set(b.x, 0.14 + bob, rz + b.zOff);
+      vScale.set(5.4, 0.65, 1.9);
+      mTemp.compose(vPos, qTemp, vScale);
+      boatHullInst.setMatrixAt(i, mTemp);
+      vPos.set(b.x, 0.85 + bob, rz + b.zOff);
+      vScale.set(2.4, 0.82, 1.55);
+      mTemp.compose(vPos, qTemp, vScale);
+      boatCanopyInst.setMatrixAt(i, mTemp);
+    }
+    boatHullInst.instanceMatrix.needsUpdate = true;
+    boatCanopyInst.instanceMatrix.needsUpdate = true;
+
+    // Update soaring white birds with flapping V-wings!
+    for (let i = 0; i < birds.length; i++) {
+      const bd = birds[i];
+      bd.angle += bd.speed * dt;
+      const bx = bd.cx + Math.cos(bd.angle) * bd.r;
+      const bz = bd.cz + Math.sin(bd.angle) * bd.r * 0.68;
+      const yaw = -bd.angle;
+      const flap = Math.sin(elapsed * 6.5 + bd.phase) * 0.48;
+      for (const side of [-1, 1]) {
+        euler.set(0, yaw, side * (0.18 + flap));
+        qTemp.setFromEuler(euler);
+        vPos.set(bx + Math.cos(yaw) * side * 0.72, bd.y + Math.sin(flap) * 0.25, bz - Math.sin(yaw) * side * 0.72);
+        vScale.set(1.5, 0.08, 0.55);
+        mTemp.compose(vPos, qTemp, vScale);
+        birdWingInst.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), mTemp);
+      }
+    }
+    birdWingInst.instanceMatrix.needsUpdate = true;
 
     // Update instanced clouds at ~20 Hz (cuts 67% of cloud GPU uploads with zero visual loss!)
     for (let i = 0; i < clouds.length; i++) {
@@ -1371,47 +1676,58 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       euler.set(0, t.yaw, 0);
       qTemp.setFromEuler(euler);
       vPos.set(t.x, t.y, t.z);
-      vScale.set(1, 1, 1);
+      vScale.set(t.wScale, t.hScale, t.lenScale);
       mTemp.compose(vPos, qTemp, vScale);
 
-      // Body
-      mPart.compose(vPos.set(0, 0.35 + t.bodyH / 2, 0), idQ, vScale.set(2.1, t.bodyH, t.len));
+      // Soft contact shadow grounded right under the vehicle!
+      mPart.compose(vPos.set(0, 0.04, 0), idQ, vScale.set(2.8, 1, 5.2));
+      carShadowInst.setMatrixAt(i, mPart.premultiply(mTemp));
+
+      // Beveled sculpted metallic body
+      mPart.compose(vPos.set(0, 0, 0), idQ, vScale.set(1, 1, 1));
       carBodyInst.setMatrixAt(i, mPart.premultiply(mTemp));
 
-      // Bumper
-      mPart.compose(vPos.set(0, 0.44, 0), idQ, vScale.set(2.16, 0.2, t.len + 0.12));
+      // Dark lower aero splitter/skirts/bumper
+      mPart.compose(vPos.set(0, 0.42, 0), idQ, vScale.set(1.94, 0.14, 4.35));
       carBumperInst.setMatrixAt(i, mPart.premultiply(mTemp));
 
-      // Cabin / windshield
+      // Beveled tinted glass greenhouse cabin
       if (t.isVan) {
-        mPart.compose(vPos.set(0, 1.48, 2.02), idQ, vScale.set(1.88, 0.7, 0.85));
+        mPart.compose(vPos.set(0, -0.02, 0.06), idQ, vScale.set(1.04, 1.08, 1.48));
       } else {
         mPart.compose(
-          vPos.set(0, 0.35 + t.bodyH + (t.isSuv ? 0.4 : 0.32), t.isSuv ? -0.25 : -0.18),
+          vPos.set(0, 0, t.isSuv ? -0.14 : 0),
           idQ,
-          vScale.set(1.82, t.isSuv ? 0.85 : 0.7, t.isSuv ? 2.65 : 2.1)
+          vScale.set(1, t.isSuv ? 1.05 : 1, t.isSuv ? 1.24 : 1)
         );
       }
       carCabInst.setMatrixAt(i, mPart.premultiply(mTemp));
 
-      // 4 wheels (reuses static WHEEL_COORDS array — zero per-frame GC!)
+      // 4 tires + bright brushed silver alloy rims!
       for (let w = 0; w < 4; w++) {
-        mPart.compose(vPos.set(WHEEL_COORDS[w][0], 0.42, WHEEL_COORDS[w][1]), wheelRotQ, vScale.set(0.42, 0.32, 0.42));
+        mPart.compose(vPos.set(WHEEL_COORDS[w][0] * 0.94, 0.42, WHEEL_COORDS[w][1] * 1.06), wheelRotQ, vScale.set(0.42, 0.34, 0.42));
         carWheelInst.setMatrixAt(i * 4 + w, mPart.premultiply(mTemp));
+        mPart.compose(vPos.set(WHEEL_COORDS[w][0] * 0.96, 0.42, WHEEL_COORDS[w][1] * 1.06), wheelRotQ, vScale.set(0.24, 0.37, 0.24));
+        carRimInst.setMatrixAt(i * 4 + w, mPart.premultiply(mTemp));
       }
 
-      // 2 headlights
+      // 2 crisp LED headlights + full-width glowing RED rear taillight bar!
       for (let h = 0; h < 2; h++) {
-        mPart.compose(vPos.set(h === 0 ? -0.66 : 0.66, 0.72, t.len / 2 + 0.03), idQ, vScale.set(0.4, 0.22, 0.14));
+        mPart.compose(vPos.set(h === 0 ? -0.62 : 0.62, 0.78, 2.16), idQ, vScale.set(0.46, 0.14, 0.14));
         carLightInst.setMatrixAt(i * 2 + h, mPart.premultiply(mTemp));
       }
+      mPart.compose(vPos.set(0, 0.88, -2.14), idQ, vScale.set(1.78, 0.14, 0.14));
+      carTailInst.setMatrixAt(i, mPart.premultiply(mTemp));
     }
     if (uploadTraffic) {
+      carShadowInst.instanceMatrix.needsUpdate = true;
       carBodyInst.instanceMatrix.needsUpdate = true;
       carBumperInst.instanceMatrix.needsUpdate = true;
       carCabInst.instanceMatrix.needsUpdate = true;
       carWheelInst.instanceMatrix.needsUpdate = true;
+      carRimInst.instanceMatrix.needsUpdate = true;
       carLightInst.instanceMatrix.needsUpdate = true;
+      carTailInst.instanceMatrix.needsUpdate = true;
     }
 
     // Update instanced articulated people (20 Hz in Aerial, 30 Hz in Explore — cuts GPU uploads by 50–67%!)
@@ -1473,19 +1789,23 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       const bob = Math.abs(Math.sin(elapsed * 8.2 + p.phase)) * 0.08;
       const yaw = Math.abs(vx) > 0.0001 || Math.abs(vz) > 0.0001 ? Math.atan2(vx, vz) : 0;
 
+      // Grounded soft contact shadow under each walking person
+      mPart.compose(vPos.set(x, p.yBase + 0.03, z), idQ, vScale.set(1.15 * p.scale, 1, 1.15 * p.scale));
+      pShadowInst.setMatrixAt(i, mPart);
+
       euler.set(0, yaw, 0);
       qTemp.setFromEuler(euler);
       vPos.set(x, p.yBase + bob, z);
       vScale.setScalar(p.scale);
       mTemp.compose(vPos, qTemp, vScale);
 
-      mPart.compose(vPos.set(0, 1.32, 0), idQ, vScale.set(0.68, 0.9, 0.38));
+      mPart.compose(vPos.set(0, 1.32, 0), idQ, vScale.set(1.02, 1.0, 0.72));
       pTorsoInst.setMatrixAt(i, mPart.premultiply(mTemp));
 
-      mPart.compose(vPos.set(0, 2.08, 0), idQ, vScale.set(0.54, 0.54, 0.54));
+      mPart.compose(vPos.set(0, 2.08, 0), idQ, vScale.set(0.28, 0.31, 0.28));
       pHeadInst.setMatrixAt(i, mPart.premultiply(mTemp));
 
-      mPart.compose(vPos.set(0, 2.38, -0.02), idQ, vScale.set(0.58, 0.2, 0.56));
+      mPart.compose(vPos.set(0, 2.24, -0.03), idQ, vScale.set(0.3, 0.2, 0.3));
       pCapInst.setMatrixAt(i, mPart.premultiply(mTemp));
 
       euler.set(swing, 0, 0);
@@ -1493,9 +1813,9 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       euler.set(-swing, 0, 0);
       negLegQ.setFromEuler(euler);
 
-      mPart.compose(vPos.set(-0.18, 0.46, Math.sin(swing) * 0.22), legSwingQ, vScale.set(0.24, 0.8, 0.24));
+      mPart.compose(vPos.set(-0.18, 0.46, Math.sin(swing) * 0.22), legSwingQ, vScale.set(0.22, 0.8, 0.22));
       pLegInst.setMatrixAt(i * 2, mPart.premultiply(mTemp));
-      mPart.compose(vPos.set(0.18, 0.46, -Math.sin(swing) * 0.22), negLegQ, vScale.set(0.24, 0.8, 0.24));
+      mPart.compose(vPos.set(0.18, 0.46, -Math.sin(swing) * 0.22), negLegQ, vScale.set(0.22, 0.8, 0.22));
       pLegInst.setMatrixAt(i * 2 + 1, mPart.premultiply(mTemp));
 
       euler.set(-swing * 0.72, 0, 0);
@@ -1503,12 +1823,13 @@ export function buildCityWorld(scene, layout, mats, quality = {}) {
       euler.set(swing * 0.72, 0, 0);
       negArmQ.setFromEuler(euler);
 
-      mPart.compose(vPos.set(-0.46, 1.34, -Math.sin(swing * 0.72) * 0.18), armSwingQ, vScale.set(0.2, 0.72, 0.22));
+      mPart.compose(vPos.set(-0.44, 1.34, -Math.sin(swing * 0.72) * 0.18), armSwingQ, vScale.set(0.18, 0.72, 0.2));
       pArmInst.setMatrixAt(i * 2, mPart.premultiply(mTemp));
-      mPart.compose(vPos.set(0.46, 1.34, Math.sin(swing * 0.72) * 0.18), negArmQ, vScale.set(0.2, 0.72, 0.22));
+      mPart.compose(vPos.set(0.44, 1.34, Math.sin(swing * 0.72) * 0.18), negArmQ, vScale.set(0.18, 0.72, 0.2));
       pArmInst.setMatrixAt(i * 2 + 1, mPart.premultiply(mTemp));
     }
     if (uploadPeople) {
+      pShadowInst.instanceMatrix.needsUpdate = true;
       pTorsoInst.instanceMatrix.needsUpdate = true;
       pHeadInst.instanceMatrix.needsUpdate = true;
       pCapInst.instanceMatrix.needsUpdate = true;

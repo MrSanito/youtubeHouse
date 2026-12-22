@@ -121,6 +121,7 @@ export class CityEngine {
     this.lastSnapX = NaN;
     this.lastSnapZ = NaN;
     this.lastLabelTick = 0;
+    this.lastExhaustTick = 0;
     this.frameCount = 0;
     this.isHidden = false;
 
@@ -1109,6 +1110,20 @@ export class CityEngine {
       this.car.setSuspension?.(this.carRollSmooth, this.carPitchSmooth);
 
       for (const w of this.car.wheels) w.rotation.x += this.carSpeed * dt * 1.4;
+
+      // Twin exhaust puffs & tire dust when accelerating fast or boosting!
+      if ((Math.abs(this.carSpeed) > 16 || this.boostTimer > 0) && this.elapsed - this.lastExhaustTick > (this.boostTimer > 0 ? 0.045 : 0.09)) {
+        this.lastExhaustTick = this.elapsed;
+        const rx = this.carPos.x - Math.sin(this.carYaw) * 3.1;
+        const rz = this.carPos.z - Math.cos(this.carYaw) * 3.1;
+        const sideX = Math.cos(this.carYaw) * 0.72;
+        const sideZ = -Math.sin(this.carYaw) * 0.72;
+        const col = this.boostTimer > 0 ? 0xffb36b : 0xdde5ed;
+        this.confetti.exhaust(rx + sideX, this.carPos.y + 0.58, rz + sideZ, col);
+        if (this.boostTimer > 0) {
+          this.confetti.exhaust(rx - sideX, this.carPos.y + 0.58, rz - sideZ, 0xffe066);
+        }
+      }
 
       this.playerPos.copy(this.carPos);
       this.playerYaw = this.carYaw;

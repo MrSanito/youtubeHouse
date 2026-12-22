@@ -1246,6 +1246,27 @@ export class ConfettiSystem {
     }
   }
 
+  exhaust(x, y, z, color = 0xe8eef4) {
+    if (this.particles.length >= this.maxParticles) return;
+    if (!this.exhaustMatCache) this.exhaustMatCache = new Map();
+    if (!this.exhaustMatCache.has(color)) {
+      this.exhaustMatCache.set(color, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.48 }));
+    }
+    const mesh = new THREE.Mesh(icosaGeo, this.exhaustMatCache.get(color));
+    mesh.scale.setScalar(0.32 + Math.random() * 0.16);
+    mesh.position.set(x, y, z);
+    this.scene.add(mesh);
+    this.particles.push({
+      mesh,
+      vx: (Math.random() - 0.5) * 1.4,
+      vy: 1.8 + Math.random() * 1.2,
+      vz: (Math.random() - 0.5) * 1.4,
+      life: 0.55 + Math.random() * 0.25,
+      age: 0,
+      isSmoke: true,
+    });
+  }
+
   update(dt) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -1255,14 +1276,23 @@ export class ConfettiSystem {
         this.particles.splice(i, 1);
         continue;
       }
-      p.vy -= 22 * dt;
-      p.mesh.position.x += p.vx * dt;
-      p.mesh.position.y += p.vy * dt;
-      p.mesh.position.z += p.vz * dt;
-      p.mesh.rotation.x += 5 * dt;
-      p.mesh.rotation.y += 4 * dt;
-      const fade = Math.max(0.01, 1 - p.age / p.life);
-      p.mesh.scale.setScalar(fade * 0.55);
+      if (p.isSmoke) {
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        const t = p.age / p.life;
+        p.mesh.scale.setScalar(0.34 + t * 0.65);
+        if (t > 0.72) p.mesh.scale.multiplyScalar(Math.max(0.01, (1 - t) / 0.28));
+      } else {
+        p.vy -= 22 * dt;
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        p.mesh.rotation.x += 5 * dt;
+        p.mesh.rotation.y += 4 * dt;
+        const fade = Math.max(0.01, 1 - p.age / p.life);
+        p.mesh.scale.setScalar(fade * 0.55);
+      }
     }
   }
 
@@ -1271,5 +1301,8 @@ export class ConfettiSystem {
     this.particles = [];
     for (const m of this.matCache) m.dispose();
     for (const m of this.sparkMatCache.values()) m.dispose();
+    if (this.exhaustMatCache) {
+      for (const m of this.exhaustMatCache.values()) m.dispose();
+    }
   }
 }
