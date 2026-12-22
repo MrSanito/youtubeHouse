@@ -50,6 +50,7 @@ export class CityEngine {
     this.carColorIdx = 0;
     this.inCar = true;
     this.carCamMode = 'chase'; // 'chase' | 'cockpit'
+    this.headlightMode = 'low'; // 'low' | 'off' | 'high'
 
     this.flyAnim = null;
 
@@ -590,6 +591,17 @@ export class CityEngine {
     return this.carCamMode;
   }
 
+  cycleHeadlights() {
+    if (this.mode !== 'explore') return this.headlightMode;
+    const order = ['low', 'off', 'high'];
+    const idx = order.indexOf(this.headlightMode);
+    this.headlightMode = order[(idx + 1) % order.length];
+    this.car.setHeadlightMode?.(this.headlightMode);
+    soundFX.playPop();
+    if (this.callbacks.onHeadlightChange) this.callbacks.onHeadlightChange(this.headlightMode);
+    return this.headlightMode;
+  }
+
   cycleCarColor() {
     this.carColorIdx = (this.carColorIdx + 1) % CAR_PAINTS.length;
     const paint = CAR_PAINTS[this.carColorIdx];
@@ -941,6 +953,8 @@ export class CityEngine {
       } else if (this.mode === 'explore') {
         if (k === 'KeyE') {
           this.toggleCar();
+        } else if (k === 'KeyL') {
+          this.cycleHeadlights();
         } else if (k === 'KeyC' && this.inCar) {
           this.toggleCarCam();
         } else if (k === 'KeyH') {
@@ -1131,6 +1145,7 @@ export class CityEngine {
       this.car.group.rotation.y = visualYaw;
       this.car.setSteerAngle?.(this.carSteerSmooth * 0.42);
       this.car.setNitro?.(isNitro, this.elapsed);
+      this.car.updateLights?.(dt);
 
       // Realistic dynamic FOV speed kick during Shift / Turbo boost!
       const desiredFov = isNitro ? 61 : Math.abs(this.carSpeed) > 26 ? 54 : 50;

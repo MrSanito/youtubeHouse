@@ -1020,18 +1020,98 @@ export function createDrivableCar(options = {}) {
   badge.position.set(0, 0.9, 3.01);
   bodyRoot.add(badge);
 
+  // Headlight volumetric beam gradient (ultra-fast AdditiveBlending sprite/plane — zero SpotLight cost!)
+  const beamTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 256, 0, 0);
+    g.addColorStop(0.0, 'rgba(255, 248, 210, 0.58)');
+    g.addColorStop(0.35, 'rgba(255, 244, 195, 0.28)');
+    g.addColorStop(0.75, 'rgba(255, 240, 180, 0.08)');
+    g.addColorStop(1.0, 'rgba(255, 240, 180, 0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(46, 256);
+    ctx.lineTo(82, 256);
+    ctx.lineTo(126, 0);
+    ctx.lineTo(2, 0);
+    ctx.closePath();
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
+  const beamMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    transparent: true,
+    opacity: 0.45,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const hlCovers = [];
+  const hlBeams = [];
+
   for (const sx of [-1, 1]) {
     const intake = new THREE.Mesh(boxGeo, carbonMat);
     intake.scale.set(0.52, 0.26, 0.16);
     intake.position.set(sx * 0.98, 0.72, 2.9);
     bodyRoot.add(intake);
 
+    // Sculpted recessed LED projector housing + lens
     const hl = new THREE.Mesh(boxGeo, headMat);
     hl.scale.set(0.62, 0.16, 0.18);
     hl.position.set(sx * 0.96, 1.15, 2.86);
     hl.rotation.z = sx * -0.12;
     bodyRoot.add(hl);
+
+    // Hinged retractable body-color headlight cover that draws smoothly DOWN over the lens!
+    const coverPivot = new THREE.Group();
+    coverPivot.position.set(sx * 0.96, 1.24, 2.86);
+    coverPivot.rotation.z = sx * -0.12;
+    const cover = new THREE.Mesh(boxGeo, bodyMat);
+    cover.scale.set(0.66, 0.19, 0.22);
+    cover.position.set(0, -0.09, 0.02);
+    coverPivot.add(cover);
+    bodyRoot.add(coverPivot);
+    hlCovers.push(coverPivot);
+
+    // Soft additive road light beam plane fanning ahead (+Z) from lens onto asphalt
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 10.5), beamMat);
+    beam.rotation.x = Math.PI / 2 + 0.025;
+    beam.position.set(sx * 0.96, 0.44, 7.4);
+    bodyRoot.add(beam);
+    hlBeams.push(beam);
   }
+
+  let headlightMode = 'low'; // 'low' | 'off' | 'high'
+  let coverAnim = 1.0; // 1 = open, 0 = drawn down closed
+  function applyHeadlightVisuals(dt = 0) {
+    const targetOpen = headlightMode === 'off' ? 0 : 1;
+    if (dt > 0) {
+      coverAnim += (targetOpen - coverAnim) * Math.min(1, dt * 8.5);
+    } else {
+      coverAnim = targetOpen;
+    }
+    // Pivot smoothly up (-1.35 rad) when open, down flush (0 rad) when closed!
+    for (const pv of hlCovers) {
+      pv.rotation.x = -coverAnim * 1.35;
+    }
+    const isHigh = headlightMode === 'high';
+    const isLit = coverAnim > 0.05;
+    headMat.emissiveIntensity = isLit ? coverAnim * (isHigh ? 1.15 : 0.65) : 0.02;
+    headMat.color.setHex(headlightMode === 'off' && coverAnim < 0.2 ? 0x64748b : 0xfefce8);
+    beamMat.opacity = coverAnim * (isHigh ? 0.72 : 0.36);
+    for (const bm of hlBeams) {
+      bm.visible = isLit;
+      bm.scale.set(isHigh ? 1.28 : 0.92, isHigh ? 1.55 : 0.88, 1);
+      bm.position.z = isHigh ? 11.0 : 7.4;
+      bm.position.y = isHigh ? 0.56 : 0.44;
+    }
+  }
+  applyHeadlightVisuals(0);
 
   const tailBar = new THREE.Mesh(boxGeo, tailMat);
   tailBar.scale.set(2.42, 0.14, 0.14);
@@ -1130,6 +1210,15 @@ export function createDrivableCar(options = {}) {
           fg.scale.set(0.9 + flick * 0.18, 0.9 + flick * 0.18, flick * 1.25);
         }
       }
+    },
+    setHeadlightMode(nextMode) {
+      headlightMode = nextMode === 'off' || nextMode === 'high' ? nextMode : 'low';
+    },
+    getHeadlightMode() {
+      return headlightMode;
+    },
+    updateLights(dt) {
+      applyHeadlightVisuals(dt);
     },
   };
 }

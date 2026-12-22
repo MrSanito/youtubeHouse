@@ -32,6 +32,7 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
   const [inCar, setInCar] = useState(true);
   const [speedKmh, setSpeedKmh] = useState(0);
   const [altitude, setAltitude] = useState(62);
+  const [headlightMode, setHeadlightMode] = useState('low');
 
   // Overlays & popovers (pure public city viewer — zero admin UI on home)
   const [searchQuery, setSearchQuery] = useState('');
@@ -148,6 +149,11 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
           setSpeedKmh(hud.speedKmh ?? 0);
           if (typeof hud.altitude === 'number') setAltitude(hud.altitude);
           if (typeof hud.inCar === 'boolean') setInCar(hud.inCar);
+        },
+        onHeadlightChange: (hlMode) => {
+          setHeadlightMode(hlMode);
+          const label = hlMode === 'off' ? 'Headlights Drawn Down (OFF)' : hlMode === 'high' ? 'Headlights High Beam' : 'Headlights Low Beam';
+          showToast(label);
         },
       },
     });
@@ -579,7 +585,7 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
             {mode === 'heli'
               ? 'WASD / Arrows Fly · E / Space Up · Q / Shift Down · Drag to Look'
               : inCar
-              ? 'WASD Drive · Shift Nitro Boost · Space Drift · C Inside · E Exit · H Horn'
+              ? 'WASD Drive · Shift Nitro · Space Drift · L Lights · C Inside · E Exit'
               : 'WASD / Arrows Move · Shift Sprint · Space Jump · E Car · Drag to Look'}
           </div>
 
@@ -671,16 +677,25 @@ export default function YouTubeHouseApp({ initialData, initialFocusHandle = '' }
               {inCar ? '🚶' : '🚗'}
             </button>
             {mode === 'explore' && inCar && (
-              <button
-                className="round-btn"
-                title="Inside Car / Chase Camera (C)"
-                onClick={() => {
-                  const cm = engineRef.current?.toggleCarCam();
-                  if (cm) showToast(cm === 'cockpit' ? 'Interior Cockpit View' : 'Chase View');
-                }}
-              >
-                🎥
-              </button>
+              <>
+                <button
+                  className="round-btn"
+                  title="Inside Car / Chase Camera (C)"
+                  onClick={() => {
+                    const cm = engineRef.current?.toggleCarCam();
+                    if (cm) showToast(cm === 'cockpit' ? 'Interior Cockpit View' : 'Chase View');
+                  }}
+                >
+                  🎥
+                </button>
+                <button
+                  className={`round-btn ${headlightMode === 'off' ? '' : 'active'}`}
+                  title={`Headlights: ${headlightMode.toUpperCase()} (L)`}
+                  onClick={() => engineRef.current?.cycleHeadlights()}
+                >
+                  {headlightMode === 'off' ? '🌑' : headlightMode === 'high' ? '🔆' : '💡'}
+                </button>
+              </>
             )}
             <button
               className="round-btn"
